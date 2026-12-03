@@ -47,6 +47,7 @@ from skeletoken.pre_tokenizers import (
     WhitespaceSplitPreTokenizer,
     to_tokenizers_pretokenizer,
 )
+from skeletoken.transformers_compat import _post_processor_state
 from skeletoken.truncation import Truncation, TruncationDirection, TruncationStrategy
 from skeletoken.vocabulary import Vocabulary
 from tests.conftest import assert_bpe_merges_consistent, assert_vocabulary_consistent, call_tokenizer
@@ -1138,9 +1139,74 @@ def test_to_transformers_to_class(small_tokenizer: Tokenizer) -> None:
     transformers_tokenizer = model.to_transformers(tokenizer_class=GPT2Tokenizer)
     assert isinstance(transformers_tokenizer, GPT2Tokenizer)
 
-    model._original_class = GPT2Tokenizer
     transformers_tokenizer = model.to_transformers()
-    assert isinstance(transformers_tokenizer, GPT2Tokenizer)
+    assert type(transformers_tokenizer) is PreTrainedTokenizerFast
+
+
+def test_to_transformers_keeps_wrapper_config(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """Wrapper settings that only live on the transformers tokenizer survive `to_transformers()`."""
+    transformers_tokenizer.model_input_names = ["input_ids", "token_type_ids", "attention_mask"]
+    transformers_tokenizer.chat_template = "{{ messages }}"
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    converted = model.to_transformers()
+    assert converted.model_input_names == ["input_ids", "token_type_ids", "attention_mask"]
+    assert converted.chat_template == "{{ messages }}"
+    assert converted.mask_token == transformers_tokenizer.mask_token
+
+
+def test_to_transformers_drops_removed_special_tokens(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """A special token that is no longer in the vocabulary is not passed on."""
+    mask_token = transformers_tokenizer.mask_token
+    assert isinstance(mask_token, str)
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    model = model.remove_token_from_vocabulary(mask_token)
+    assert model.to_transformers().mask_token is None
+
+
+@pytest.mark.parametrize(
+    ("extra_special_tokens", "expected"),
+    [
+        (["[CLS]", "[MASK]"], ["[CLS]"]),
+        ({"image_token": "[MASK]", "audio_token": "[CLS]"}, {"audio_token": "[CLS]"}),
+    ],
+)
+def test_to_transformers_filters_extra_special_tokens(
+    small_tokenizer: Tokenizer, extra_special_tokens: list[str] | dict[str, str], expected: list[str] | dict[str, str]
+) -> None:
+    """Extra special tokens that are no longer in the vocabulary are not passed on."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, extra_special_tokens=extra_special_tokens)
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model = model.remove_token_from_vocabulary("[MASK]")
+    assert model.to_transformers().init_kwargs["extra_special_tokens"] == expected
+
+
+def test_to_transformers_keeps_consistent_post_processor_flags(small_tokenizer: Tokenizer) -> None:
+    """`add_bos_token` is passed on when the post-processor it generates is the tokenizer's own."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[CLS]", add_bos_token=True)
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    converted = model.to_transformers()
+    assert converted.add_bos_token
+    assert converted("a")["input_ids"] == hf_tokenizer("a")["input_ids"]
+
+
+def test_to_transformers_drops_conflicting_post_processor_flags(
+    small_tokenizer: Tokenizer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`add_bos_token` is not passed on when it would replace a changed post-processor."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[CLS]", add_bos_token=True)
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model.post_processor = None
+    converted = model.to_transformers()
+    assert not converted.add_bos_token
+    assert converted("a")["input_ids"] == converted("a", add_special_tokens=False)["input_ids"]
+    assert "would replace the tokenizer's post-processor" in caplog.text
+
+
+def test_post_processor_state_without_post_processor(small_tokenizer: Tokenizer) -> None:
+    """A tokenizer without a post-processor has no post-processor state."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer)
+    hf_tokenizer.backend_tokenizer.post_processor = None
+    assert _post_processor_state(hf_tokenizer) is None
 
 
 def test_vocabulary(small_tokenizer: Tokenizer) -> None:

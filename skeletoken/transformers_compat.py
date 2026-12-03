@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import copy
+import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from tokenizers import AddedToken
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 from skeletoken.common import PathLike
 from skeletoken.decoders import add_clean_up_tokenization_spaces, strip_clean_up_tokenization_spaces
 from skeletoken.normalizers import add_prepend_normalizer
-from skeletoken.padding import is_basic_padding, to_transformers_padding_kwargs
+from skeletoken.padding import PaddingDirection, is_basic_padding, to_transformers_padding_kwargs
 from skeletoken.post_processors import TemplatePostProcessor
 from skeletoken.pre_tokenizers import already_adds_prefix_space
 from skeletoken.truncation import Truncation, TruncationDirection, TruncationStrategy
@@ -20,6 +23,109 @@ logger = logging.getLogger(__name__)
 
 # transformers uses this as the sentinel for "model_max_length was never set".
 _UNSET_MODEL_MAX_LENGTH = int(1e15)
+
+_MODELED_CONFIG_KEYS = frozenset(
+    {
+        "added_tokens_decoder",
+        "backend",
+        "clean_up_tokenization_spaces",
+        "is_local",
+        "max_length",
+        "merges_file",
+        "model_max_length",
+        "name_or_path",
+        "pad_token",
+        "stride",
+        "tokenizer_file",
+        "tokenizer_object",
+        "truncation_strategy",
+        "unk_token",
+        "vocab_file",
+    }
+)
+
+
+def _token_content(token: Any) -> Any:
+    """Return the string content of an AddedToken, or the value unchanged."""
+    return token.content if isinstance(token, AddedToken) else token
+
+
+_POST_PROCESSOR_FLAGS = ("add_bos_token", "add_eos_token")
+
+_RESOLVED_ATTRIBUTE_DEFAULTS: dict[str, Any] = {
+    "add_prefix_space": False,
+    "add_bos_token": False,
+    "add_eos_token": False,
+    "model_input_names": PreTrainedTokenizerFast.model_input_names,
+    "padding_side": PreTrainedTokenizerFast.padding_side,
+    "truncation_side": PreTrainedTokenizerFast.truncation_side,
+    "split_special_tokens": False,
+    "chat_template": None,
+    "response_schema": None,
+}
+
+
+def extract_transformers_config(hf_tokenizer: PreTrainedTokenizerFast) -> dict[str, Any]:
+    """Get the wrapper configuration of a transformers tokenizer that skeletoken does not model."""
+    config = {key: value for key, value in hf_tokenizer.init_kwargs.items() if key not in _MODELED_CONFIG_KEYS}
+    for name, default in _RESOLVED_ATTRIBUTE_DEFAULTS.items():
+        value = getattr(hf_tokenizer, name, default)
+        if name in config or value != default:
+            config[name] = value
+    for name, token in hf_tokenizer.special_tokens_map.items():
+        if name not in _MODELED_CONFIG_KEYS:
+            config[name] = token
+    if not isinstance(config.get("extra_special_tokens"), dict) and hf_tokenizer.extra_special_tokens:
+        config["extra_special_tokens"] = list(hf_tokenizer.extra_special_tokens)
+    for key, value in config.items():
+        if key.endswith("_token"):
+            config[key] = _token_content(value)
+        elif key == "extra_special_tokens" and isinstance(value, dict):
+            config[key] = {name: _token_content(token) for name, token in value.items()}
+        elif key == "extra_special_tokens":
+            config[key] = [_token_content(token) for token in value]
+    return copy.deepcopy(config)
+
+
+def _drop_missing_tokens(config: dict[str, Any], vocabulary: dict[str, int]) -> dict[str, Any]:
+    """Remove token-valued config entries whose tokens are no longer in the vocabulary."""
+    result: dict[str, Any] = {}
+    for key, value in config.items():
+        if key.endswith("_token") and isinstance(value, str):
+            if value in vocabulary:
+                result[key] = value
+        elif key == "extra_special_tokens" and isinstance(value, dict):
+            result[key] = {name: token for name, token in value.items() if token in vocabulary}
+        elif key == "extra_special_tokens" and isinstance(value, list):
+            result[key] = [token for token in value if token in vocabulary]
+        else:
+            result[key] = value
+    return result
+
+
+def _post_processor_state(tokenizer: PreTrainedTokenizerFast) -> Any:
+    """Return the post-processor of a transformers tokenizer, with a no-op template counted as none."""
+    post_processor = tokenizer.backend_tokenizer.post_processor
+    if post_processor is None:
+        return None
+    state = json.loads(post_processor.__getstate__())
+    if state.get("type") == "TemplateProcessing" and not state.get("special_tokens"):
+        return None
+    return state
+
+
+def _construct_with_post_processor_flags(
+    tokenizer_class: type[PreTrainedTokenizerFast], kwargs: dict[str, Any], flag_kwargs: dict[str, Any]
+) -> PreTrainedTokenizerFast:
+    """Construct the tokenizer, passing the post-processor flags only if they keep its post-processor."""
+    tokenizer = tokenizer_class(**kwargs)
+    if not flag_kwargs:
+        return tokenizer
+    flagged = tokenizer_class(**kwargs, **flag_kwargs)
+    if _post_processor_state(flagged) == _post_processor_state(tokenizer):
+        return flagged
+    logger.warning(f"Not passing {flag_kwargs} to transformers: they would replace the tokenizer's post-processor.")
+    return tokenizer
 
 
 def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
@@ -35,7 +141,10 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
     if getattr(hf_tokenizer, "clean_up_tokenization_spaces", False):
         model.decoder = add_clean_up_tokenization_spaces(model.decoder)
 
-    if getattr(hf_tokenizer, "add_prefix_space", False) and not already_adds_prefix_space(model.pre_tokenizer):
+    emulates_prefix_space = getattr(hf_tokenizer, "add_prefix_space", False) and not already_adds_prefix_space(
+        model.pre_tokenizer
+    )
+    if emulates_prefix_space:
         model.normalizer = add_prepend_normalizer(model.normalizer, " ")
 
     if getattr(hf_tokenizer, "_should_update_post_processor", False):
@@ -72,6 +181,12 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
                 f"Setting it to '{pad_token}'."
             )
         model.pad_token = pad_token
+    if model.padding is not None:
+        model.padding.direction = PaddingDirection(hf_tokenizer.padding_side.capitalize())
+
+    model._transformers_config = extract_transformers_config(hf_tokenizer)
+    if emulates_prefix_space:
+        model._transformers_config.pop("add_prefix_space", None)
 
     model_max_length = hf_tokenizer.model_max_length
     if model_max_length < _UNSET_MODEL_MAX_LENGTH:
@@ -85,7 +200,6 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
         else:
             model.truncation.max_length = model_max_length
 
-    model._original_class = type(hf_tokenizer)
     return model
 
 
@@ -114,19 +228,20 @@ def convert_model_to_transformers_tokenizer(
     clean_up_tokenization_spaces = model.decoder != original_decoder
     tokenizer = model.to_tokenizer()
     if tokenizer_class is None:
-        if model._original_class is not None:
-            tokenizer_class = model._original_class
-        else:
-            tokenizer_class = PreTrainedTokenizerFast
+        tokenizer_class = PreTrainedTokenizerFast
     padding_kwargs = to_transformers_padding_kwargs(padding)
     add_prefix_space = model.adds_prefix_space
     prefix_space_kwargs = {} if add_prefix_space is None else {"add_prefix_space": add_prefix_space}
-    tok = tokenizer_class(
-        tokenizer_object=tokenizer,
-        clean_up_tokenization_spaces=clean_up_tokenization_spaces,
+    config_kwargs = _drop_missing_tokens(model._transformers_config, model.vocabulary)
+    flag_kwargs = {name: config_kwargs.pop(name) for name in _POST_PROCESSOR_FLAGS if name in config_kwargs}
+    kwargs = {
+        **config_kwargs,
+        "tokenizer_object": tokenizer,
+        "clean_up_tokenization_spaces": clean_up_tokenization_spaces,
         **padding_kwargs,
         **prefix_space_kwargs,
-    )
+    }
+    tok = _construct_with_post_processor_flags(tokenizer_class, kwargs, flag_kwargs)
     if model.truncation is not None:
         tok.model_max_length = model.truncation.max_length
     tok.pad_token = pad_token
@@ -135,12 +250,12 @@ def convert_model_to_transformers_tokenizer(
         # transformers doesn't copy these from init_kwargs onto live attributes.
         tok.pad_to_multiple_of = padding.pad_to_multiple_of
         tok._pad_token_type_id = padding.pad_type_id
-    if model.bos:
+    if model.bos and not model._transformers_config:
         if len(model.bos) > 1:
             logger.warning(f"Tokenizer has multiple bos tokens: {model.bos}. Not setting it automatically.")
         else:
             tok.bos_token = model.bos[0]
-    if model.eos:
+    if model.eos and not model._transformers_config:
         if len(model.eos) > 1:
             logger.warning(f"Tokenizer has multiple eos tokens: {model.eos}. Not setting it automatically.")
         else:

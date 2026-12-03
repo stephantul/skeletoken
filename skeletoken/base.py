@@ -81,7 +81,7 @@ class TokenizerModel(BaseModel):
     model: ModelDiscriminator
     _original_tokenizer: TokenizerModel = PrivateAttr(init=False)
     _content_history: dict[str, str] = PrivateAttr(default_factory=dict)
-    _original_class: type[PreTrainedTokenizerFast] | None = PrivateAttr(init=False, default=None)
+    _transformers_config: dict[str, Any] = PrivateAttr(default_factory=dict)
     _preprocessor: Preprocessor | None = None
     _tokenizer: Tokenizer | None = None
 
