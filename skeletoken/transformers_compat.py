@@ -112,9 +112,11 @@ def _map_config_tokens(config: dict[str, Any], function: Callable[[str], str | N
     return result
 
 
-def replace_token_in_transformers_config(config: dict[str, Any], old_token: str, new_token: str) -> dict[str, Any]:
-    """Rename `old_token` to `new_token` everywhere in the config."""
-    return _map_config_tokens(config, lambda token: new_token if token == old_token else token)
+def rename_tokens_in_transformers_config(config: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
+    """Rename tokens everywhere in the config, using a mapping from old to new tokens."""
+    if not renames:
+        return config
+    return _map_config_tokens(config, lambda token: renames.get(token, token))
 
 
 def _drop_missing_tokens(config: dict[str, Any], vocabulary: dict[str, int]) -> dict[str, Any]:
@@ -184,6 +186,11 @@ def _backend_state(tokenizer: PreTrainedTokenizerFast) -> str:
     return tokenizer.backend_tokenizer.to_str()
 
 
+def _reproduces(candidate: PreTrainedTokenizerFast, expected: PreTrainedTokenizerFast) -> bool:
+    """Check whether a tokenizer has the same backend and length as the expected one."""
+    return _backend_state(candidate) == _backend_state(expected) and len(candidate) == len(expected)
+
+
 def _construct_original_class(
     original_class: type[PreTrainedTokenizerFast],
     generic: PreTrainedTokenizerFast,
@@ -191,20 +198,41 @@ def _construct_original_class(
     flag_kwargs: dict[str, Any],
 ) -> PreTrainedTokenizerFast:
     """Construct the tokenizer with its original class, if that class keeps the backend unchanged after a reload."""
-    expected = (_backend_state(generic), len(generic))
+    fallback = f"using {type(generic).__name__} instead of {original_class.__name__}"
     try:
         tokenizer = _construct_with_post_processor_flags(original_class, kwargs, flag_kwargs)
+    except Exception as error:  # noqa: BLE001
+        logger.info(f"Construction failed, {fallback}: {error}")
+        return generic
+    if not _reproduces(tokenizer, generic):
+        logger.info(f"Construction changes the tokenizer, {fallback}.")
+        return generic
+    try:
         with tempfile.TemporaryDirectory() as directory:
             tokenizer.save_pretrained(directory)
             reloaded = AutoTokenizer.from_pretrained(directory)
     except Exception as error:  # noqa: BLE001
-        logger.info(f"Could not construct {original_class.__name__}, using {type(generic).__name__}: {error}")
+        logger.info(f"Reloading failed, {fallback}: {error}")
         return generic
-    for candidate in (tokenizer, reloaded):
-        if type(candidate) is not original_class or (_backend_state(candidate), len(candidate)) != expected:
-            logger.info(f"{original_class.__name__} changes the tokenizer, using {type(generic).__name__} instead.")
-            return generic
+    if type(reloaded) is not original_class or not _reproduces(reloaded, generic):
+        logger.info(f"Reloading changes the tokenizer, {fallback}.")
+        return generic
     return tokenizer
+
+
+def _construct(
+    tokenizer_class: type[PreTrainedTokenizerFast] | None,
+    original_class: type[PreTrainedTokenizerFast] | None,
+    kwargs: dict[str, Any],
+    flag_kwargs: dict[str, Any],
+) -> PreTrainedTokenizerFast:
+    """Construct the requested class, or else the original class if it is faithful, or else the generic class."""
+    if tokenizer_class is not None:
+        return _construct_with_post_processor_flags(tokenizer_class, kwargs, flag_kwargs)
+    generic = _construct_with_post_processor_flags(PreTrainedTokenizerFast, kwargs, flag_kwargs)
+    if original_class is None or original_class is type(generic):
+        return generic
+    return _construct_original_class(original_class, generic, kwargs, flag_kwargs)
 
 
 def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
@@ -321,13 +349,7 @@ def convert_model_to_transformers_tokenizer(
         **padding_kwargs,
         **prefix_space_kwargs,
     }
-    if tokenizer_class is not None:
-        tok = _construct_with_post_processor_flags(tokenizer_class, kwargs, flag_kwargs)
-    else:
-        tok = _construct_with_post_processor_flags(PreTrainedTokenizerFast, kwargs, flag_kwargs)
-        original_class = model._original_class
-        if original_class is not None and original_class is not type(tok):
-            tok = _construct_original_class(original_class, tok, kwargs, flag_kwargs)
+    tok = _construct(tokenizer_class, model._original_class, kwargs, flag_kwargs)
     if model.truncation is not None:
         tok.model_max_length = model.truncation.max_length
     tok.pad_token = pad_token
