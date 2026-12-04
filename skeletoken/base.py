@@ -56,6 +56,7 @@ from skeletoken.transformers_compat import (
     convert_model_to_transformers_tokenizer,
     convert_transformers_tokenizer_to_model,
     load_transformers_model,
+    replace_token_in_transformers_config,
 )
 from skeletoken.truncation import Truncation
 from skeletoken.vocabulary import tokens_ordered_by_id
@@ -82,6 +83,7 @@ class TokenizerModel(BaseModel):
     _original_tokenizer: TokenizerModel = PrivateAttr(init=False)
     _content_history: dict[str, str] = PrivateAttr(default_factory=dict)
     _transformers_config: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _original_class: type[PreTrainedTokenizerFast] | None = PrivateAttr(default=None)
     _preprocessor: Preprocessor | None = None
     _tokenizer: Tokenizer | None = None
 
@@ -354,6 +356,9 @@ class TokenizerModel(BaseModel):
         """Replace a token with another one. It keeps the old index in the vocabulary."""
         self.model.replace_token(old_token, new_token, is_added_token=is_added_token)
         self._record_rename(old_token, new_token)
+        self._transformers_config = replace_token_in_transformers_config(
+            self._transformers_config, old_token, new_token
+        )
         self.added_tokens.maybe_replace_token(old_token, new_token)
         if self.post_processor is not None:
             self.post_processor = maybe_replace_token_in_post_processor(
