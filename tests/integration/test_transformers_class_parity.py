@@ -64,12 +64,7 @@ _REPOS = {
 }
 
 _KNOWN_FAILURES = {
-    "CLIPTokenizer": "CLIPTokenizer replaces end-of-word suffixes in Python code wrapped around the backend decode.",
     "CamembertTokenizer": "The vocabulary has '<unk>' at ids 3 and 4, and skeletoken resolves the unk token to id 4.",
-    "SeamlessM4TTokenizer": (
-        "SeamlessM4TTokenizer stores the target-language post-processor and switches to the source-language one "
-        "in Python on every call."
-    ),
 }
 
 _SINGLE = "Hello there, General Kenobi!  ünïcödé 123 你好"
