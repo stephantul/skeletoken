@@ -56,6 +56,7 @@ from skeletoken.transformers_compat import (
     convert_model_to_transformers_tokenizer,
     convert_transformers_tokenizer_to_model,
     load_transformers_model,
+    rename_tokens_in_config,
 )
 from skeletoken.truncation import Truncation
 from skeletoken.vocabulary import tokens_ordered_by_id
@@ -354,6 +355,7 @@ class TokenizerModel(BaseModel):
         """Replace a token with another one. It keeps the old index in the vocabulary."""
         self.model.replace_token(old_token, new_token, is_added_token=is_added_token)
         self._record_rename(old_token, new_token)
+        self._transformers_config = rename_tokens_in_config(self._transformers_config, {old_token: new_token})
         self.added_tokens.maybe_replace_token(old_token, new_token)
         if self.post_processor is not None:
             self.post_processor = maybe_replace_token_in_post_processor(
@@ -524,9 +526,11 @@ class TokenizerModel(BaseModel):
         )
         pad_token_update = None
         unk_token_update = None
+        renames: dict[str, str] = {}
         for old_token, token in zip(sorted_vocab, new_vocabulary, strict=True):
             if token is None:
                 continue
+            renames[old_token] = token
             self._record_rename(old_token, token)
             self.added_tokens.maybe_replace_token(old_token, token)
             if self.post_processor is not None:
@@ -540,6 +544,7 @@ class TokenizerModel(BaseModel):
 
         # This needs to be done in one go, because of merges.
         self.model.replace_vocabulary(new_vocabulary)
+        self._transformers_config = rename_tokens_in_config(self._transformers_config, renames)
         if pad_token_update is not None:
             self.pad_token = pad_token_update
         if unk_token_update is not None:
