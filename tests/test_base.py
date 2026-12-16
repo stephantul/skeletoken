@@ -1163,6 +1163,35 @@ def test_to_transformers_drops_removed_special_tokens(transformers_tokenizer: Pr
     assert model.to_transformers().mask_token is None
 
 
+def test_to_transformers_follows_renamed_special_tokens(small_tokenizer: Tokenizer) -> None:
+    """A renamed special token is passed on under its new name."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[CLS]", mask_token="[MASK]")
+    hf_tokenizer.chat_template = "{{ messages }}"
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model = model.replace_tokens_in_vocabulary(["[CLS]", "[MASK]"], ["<s>", "<mask>"], preprocess_tokens=False)
+    converted = model.to_transformers()
+    assert converted.bos_token == "<s>"
+    assert converted.mask_token == "<mask>"
+    assert converted.chat_template == "{{ messages }}"
+
+
+@pytest.mark.parametrize(
+    ("extra_special_tokens", "expected"),
+    [
+        (["[CLS]", "[MASK]"], ["<cls>", "[MASK]"]),
+        ({"image_token": "[MASK]", "audio_token": "[CLS]"}, {"image_token": "[MASK]", "audio_token": "<cls>"}),
+    ],
+)
+def test_to_transformers_follows_renamed_extra_special_tokens(
+    small_tokenizer: Tokenizer, extra_special_tokens: list[str] | dict[str, str], expected: list[str] | dict[str, str]
+) -> None:
+    """Renamed extra special tokens are passed on under their new name."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, extra_special_tokens=extra_special_tokens)
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model = model.replace_token_in_vocabulary("[CLS]", "<cls>", preprocess_token=False)
+    assert model.to_transformers().init_kwargs["extra_special_tokens"] == expected
+
+
 @pytest.mark.parametrize(
     ("extra_special_tokens", "expected"),
     [

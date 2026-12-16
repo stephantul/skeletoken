@@ -103,6 +103,21 @@ def _drop_missing_tokens(config: dict[str, Any], vocabulary: dict[str, int]) -> 
     return result
 
 
+def rename_tokens_in_config(config: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
+    """Rename tokens in the token-valued config entries."""
+    result: dict[str, Any] = {}
+    for key, value in config.items():
+        if key.endswith("_token") and isinstance(value, str):
+            result[key] = renames.get(value, value)
+        elif key == "extra_special_tokens" and isinstance(value, dict):
+            result[key] = {name: renames.get(token, token) for name, token in value.items()}
+        elif key == "extra_special_tokens" and isinstance(value, list):
+            result[key] = [renames.get(token, token) for token in value]
+        else:
+            result[key] = value
+    return result
+
+
 def _post_processor_state(tokenizer: PreTrainedTokenizerFast) -> Any:
     """Return the post-processor of a transformers tokenizer, with a no-op template counted as none."""
     post_processor = tokenizer.backend_tokenizer.post_processor
