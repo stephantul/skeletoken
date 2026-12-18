@@ -32,12 +32,12 @@ def _surface(tokenizer: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("repo", _REPOS_WITH_CONFIG)
 def test_saved_tokenizer_json_matches_to_tokenizer(repo: str, tmp_path: Path) -> None:
-    """`tokenizer.json` written via `to_transformers().save_pretrained()` matches `to_tokenizer().save()`, ignoring `padding`."""
+    """`tokenizer.json` written via `save_pretrained()` matches `to_tokenizer().save()`, ignoring `padding`."""
     path = Path("tests/data") / repo
     model = TokenizerModel.from_pretrained(str(path))
 
     model.to_tokenizer().save(str(tmp_path / "direct.json"))
-    model.to_transformers().save_pretrained(tmp_path / "via_transformers")
+    model.save_pretrained(tmp_path / "via_transformers")
 
     direct = json.loads((tmp_path / "direct.json").read_text())
     via_transformers = json.loads((tmp_path / "via_transformers" / "tokenizer.json").read_text())
@@ -58,7 +58,7 @@ def test_saved_tokenizer_config_json_matches_control_resave(repo: str, tmp_path:
 
     model = TokenizerModel.from_pretrained(str(path))
     skeletoken_dir = tmp_path / "skeletoken"
-    model.to_transformers().save_pretrained(skeletoken_dir)
+    model.save_pretrained(skeletoken_dir)
     roundtripped = json.loads((skeletoken_dir / "tokenizer_config.json").read_text())
 
     # Not modeled, verified elsewhere, or only consumed by model-specific tokenizer classes.
@@ -86,10 +86,13 @@ def test_modified_tokenizer_survives_save_and_reload(repo: str, tmp_path: Path) 
     model = TokenizerModel.from_pretrained(str(path))
     model.normalizer = LowercaseNormalizer()
 
-    model.to_transformers().save_pretrained(tmp_path)
+    model.save_pretrained(tmp_path)
     reloaded = AutoTokenizer.from_pretrained(str(tmp_path))
 
     assert reloaded.tokenize("HELLO World") == model.to_transformers().tokenize("HELLO World")
+    assert TokenizerModel.from_pretrained(str(tmp_path)).to_transformers().tokenize("HELLO World") == reloaded.tokenize(
+        "HELLO World"
+    )
 
 
 @pytest.mark.parametrize("repo", _REPOS_WITH_CONFIG)
@@ -98,8 +101,9 @@ def test_transformers_surface_survives_roundtrip(repo: str, tmp_path: Path) -> N
     path = Path("tests/data") / repo
     original = _surface(AutoTokenizer.from_pretrained(str(path)))
 
-    converted = TokenizerModel.from_pretrained(str(path)).to_transformers()
-    assert _surface(converted) == original
+    model = TokenizerModel.from_pretrained(str(path))
+    assert _surface(model.to_transformers()) == original
 
-    converted.save_pretrained(tmp_path)
+    model.save_pretrained(tmp_path)
     assert _surface(AutoTokenizer.from_pretrained(str(tmp_path))) == original
+    assert _surface(TokenizerModel.from_pretrained(str(tmp_path)).to_transformers()) == original

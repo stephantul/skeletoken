@@ -1,7 +1,12 @@
 from skeletoken import TokenizerModel
 from skeletoken.post_processors import TemplatePostProcessor
 from skeletoken.pre_tokenizers import DigitsPreTokenizer
-from tests.conftest import assert_to_transformers_roundtrip, assert_vocabulary_consistent, call_tokenizer
+from tests.conftest import (
+    assert_save_pretrained_roundtrip,
+    assert_to_transformers_roundtrip,
+    assert_vocabulary_consistent,
+    call_tokenizer,
+)
 
 _PATH = "tests/data/bert-base-uncased"
 
@@ -10,6 +15,7 @@ def test_to_transformers_roundtrip() -> None:
     """Test that `to_transformers()` encodes identically to `to_tokenizer()`."""
     model = TokenizerModel.from_pretrained(_PATH)
     assert_to_transformers_roundtrip(model, ["Hello World", "Skeletoken makes tokenizers easy", "AMSTERDAM", ""])
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_load() -> None:
@@ -35,6 +41,7 @@ def test_load() -> None:
         assert model.vocabulary[token.content] == token.id
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_basic_collapse() -> None:
@@ -53,6 +60,7 @@ def test_basic_collapse() -> None:
     assert [x for x in removed_tokens if not x.startswith("[")] == ["..."]
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_set_prefix() -> None:
@@ -70,6 +78,7 @@ def test_set_prefix() -> None:
             assert token.lower() in new_tokens
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase() -> None:
@@ -86,6 +95,7 @@ def test_decase() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["[CLS]", "amsterdam", "[SEP]"]
     assert tok.encode(" Amsterdam").tokens == ["[CLS]", "amsterdam", "[SEP]"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase_prune() -> None:
@@ -101,6 +111,7 @@ def test_decase_prune() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["[CLS]", "amsterdam", "[SEP]"]
     assert tok.encode(" Amsterdam").tokens == ["[CLS]", "amsterdam", "[SEP]"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer() -> None:
@@ -122,6 +133,7 @@ def test_add_digits_pretokenizer() -> None:
     assert tok.encode("hello world").tokens == ["[CLS]", "hello", "world", "[SEP]"]
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer_keep() -> None:
@@ -132,6 +144,7 @@ def test_add_digits_pretokenizer_keep() -> None:
     assert model.vocabulary_size == 30522
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer_individual() -> None:
@@ -147,6 +160,7 @@ def test_add_digits_pretokenizer_individual() -> None:
     assert tok.encode("hello world").tokens == ["[CLS]", "hello", "world", "[SEP]"]
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_special_token() -> None:
@@ -164,6 +178,7 @@ def test_add_special_token() -> None:
     tok = model.to_tokenizer()
     assert tok.encode("[GENE] expression").tokens == ["[CLS]", "[GENE]", "expression", "[SEP]"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_regular_token() -> None:
@@ -177,6 +192,7 @@ def test_add_regular_token() -> None:
     tok = model.to_tokenizer()
     assert tok.encode("skeletoken").tokens == ["[CLS]", "skeletoken", "[SEP]"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_tokens_to_vocabulary() -> None:
@@ -194,6 +210,7 @@ def test_add_tokens_to_vocabulary() -> None:
     for token in new_tokens:
         assert tok.encode(token).tokens == ["[CLS]", token, "[SEP]"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_non_initial_token() -> None:
@@ -209,6 +226,7 @@ def test_add_non_initial_token() -> None:
     # "un" is an existing whole-word token; "##skeletonize" only matches mid-word.
     assert tok.encode("unskeletonize").tokens == ["[CLS]", "un", "##skeletonize", "[SEP]"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_multiple_special_tokens() -> None:
@@ -225,6 +243,7 @@ def test_add_multiple_special_tokens() -> None:
         assert model.vocabulary[token] == added.id
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_remove_mask_token() -> None:
@@ -240,6 +259,7 @@ def test_remove_mask_token() -> None:
     # lower IDs than [MASK]=103, so their IDs are unaffected by the removal.
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_prune_added_tokens() -> None:
@@ -256,6 +276,7 @@ def test_prune_added_tokens() -> None:
     assert len(model.added_tokens.root) == 4
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_replace_mask_token() -> None:
@@ -270,6 +291,7 @@ def test_replace_mask_token() -> None:
     assert model.added_tokens.get_token("[CUSTOMMASK]") is not None
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_vocabulary_ids_contiguous_after_removal() -> None:
@@ -279,3 +301,4 @@ def test_vocabulary_ids_contiguous_after_removal() -> None:
     ids = sorted(model.vocabulary.values())
     assert ids == list(range(model.vocabulary_size))
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)

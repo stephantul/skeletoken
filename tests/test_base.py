@@ -1111,6 +1111,49 @@ def test_to_transformers_model_max_length(small_tokenizer: Tokenizer) -> None:
     assert transformers_tokenizer.model_max_length == 50
 
 
+def test_from_transformers_truncation_side(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """The truncation side of the transformers tokenizer becomes the truncation direction."""
+    transformers_tokenizer.truncation_side = "left"
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    assert model.truncation is not None
+    assert model.truncation.direction == TruncationDirection.LEFT
+    assert "truncation_side" not in model._transformers_config
+    assert model.to_transformers().truncation_side == "left"
+
+
+def test_to_transformers_truncation_side_follows_direction(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """Changing the truncation direction after loading changes the exported truncation side."""
+    transformers_tokenizer.truncation_side = "left"
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    assert model.truncation is not None
+    model.truncation.direction = TruncationDirection.RIGHT
+    converted = model.to_transformers()
+    assert converted.truncation_side == "right"
+    assert converted.init_kwargs["truncation_side"] == "right"
+
+
+def test_from_transformers_padding_kwargs(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """Padding settings of the transformers tokenizer go into the padding config."""
+    transformers_tokenizer.init_kwargs["pad_to_multiple_of"] = 8
+    transformers_tokenizer.init_kwargs["pad_token_type_id"] = 1
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    assert model.padding is not None
+    assert model.padding.pad_to_multiple_of == 8
+    assert model.padding.pad_type_id == 1
+    assert not {"padding_side", "pad_to_multiple_of", "pad_token_type_id"} & set(model._transformers_config)
+
+
+def test_save_pretrained_roundtrip(transformers_tokenizer: PreTrainedTokenizerFast) -> None:
+    """Saving and loading a directory keeps the transformers config."""
+    model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
+    with TemporaryDirectory() as directory:
+        model.save_pretrained(directory)
+        reloaded = TokenizerModel.from_pretrained(directory)
+    assert reloaded._transformers_config == model._transformers_config
+    assert reloaded.padding == model.padding
+    assert reloaded.to_transformers().special_tokens_map == model.to_transformers().special_tokens_map
+
+
 def test_from_transformers_tokenizer_synthesizes_prefix_space_normalizer(small_tokenizer: Tokenizer) -> None:
     """`add_prefix_space=True` on a tokenizer with no native prefix-space mechanism gets a Prepend normalizer."""
     hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, add_prefix_space=True)

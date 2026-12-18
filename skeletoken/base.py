@@ -909,6 +909,12 @@ class TokenizerModel(BaseModel):
         """Convert the TokenizerModel to a HuggingFace tokenizer."""
         return convert_model_to_transformers_tokenizer(self, tokenizer_class)
 
+    def save_pretrained(
+        self, path: PathLike, tokenizer_class: type[PreTrainedTokenizerFast] | None = None
+    ) -> tuple[str, ...]:
+        """Save the tokenizer model to a directory in the transformers format."""
+        return self.to_transformers(tokenizer_class).save_pretrained(str(path))
+
     @property
     def model_delta(self) -> ModelDelta:
         """Get the model delta between the original tokenizer and the current one."""

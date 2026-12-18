@@ -149,10 +149,11 @@ def test_converted_tokenizer_matches_original_class(class_name: str, repo: str, 
     assert type(original).__name__ == class_name
     expected = _surface(original)
 
-    converted = TokenizerModel.from_transformers(path).to_transformers()
-    assert _surface(converted) == expected
+    model = TokenizerModel.from_transformers(path)
+    assert _surface(model.to_transformers()) == expected
 
     original.save_pretrained(tmp_path / "original")
-    converted.save_pretrained(tmp_path / "converted")
+    model.save_pretrained(tmp_path / "converted")
     reloaded_original = _surface(AutoTokenizer.from_pretrained(str(tmp_path / "original")))
     assert _surface(AutoTokenizer.from_pretrained(str(tmp_path / "converted"))) == reloaded_original
+    assert _surface(TokenizerModel.from_pretrained(str(tmp_path / "converted")).to_transformers()) == expected

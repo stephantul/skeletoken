@@ -1,6 +1,7 @@
 import json
 from collections.abc import Sequence
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from pytest import FixtureRequest, fixture
@@ -27,6 +28,27 @@ def assert_to_transformers_roundtrip(model: TokenizerModel, texts: Sequence[str]
         expected = tokenizer.encode(text)
         actual = transformers_tokenizer(text)
         assert actual["input_ids"] == expected.ids, f"Mismatch for {text!r}"
+
+
+def assert_save_pretrained_roundtrip(
+    model: TokenizerModel, texts: Sequence[str] = ("hello world", "Amsterdam in 2024", "")
+) -> None:
+    """Assert that `save_pretrained()` followed by `from_pretrained()` gives back an equivalent model."""
+    with TemporaryDirectory() as directory:
+        model.save_pretrained(directory)
+        reloaded = TokenizerModel.from_pretrained(directory)
+    assert reloaded.vocabulary == model.vocabulary
+    assert reloaded.padding == model.padding
+    assert reloaded.truncation == model.truncation
+    tokenizer = model.to_tokenizer()
+    reloaded_tokenizer = reloaded.to_tokenizer()
+    for text in texts:
+        assert reloaded_tokenizer.encode(text).ids == tokenizer.encode(text).ids, f"Mismatch for {text!r}"
+    exported = model.to_transformers()
+    reloaded_exported = reloaded.to_transformers()
+    assert reloaded_exported.special_tokens_map == exported.special_tokens_map
+    for text in texts:
+        assert reloaded_exported(text)["input_ids"] == exported(text)["input_ids"], f"Mismatch for {text!r}"
 
 
 def assert_vocabulary_consistent(model: TokenizerModel) -> None:

@@ -1,7 +1,12 @@
 from skeletoken import TokenizerModel
 from skeletoken.post_processors import TemplatePostProcessor
 from skeletoken.pre_tokenizers import DigitsPreTokenizer
-from tests.conftest import assert_to_transformers_roundtrip, assert_vocabulary_consistent, call_tokenizer
+from tests.conftest import (
+    assert_save_pretrained_roundtrip,
+    assert_to_transformers_roundtrip,
+    assert_vocabulary_consistent,
+    call_tokenizer,
+)
 
 _PATH = "tests/data/multilingual-e5-base"
 
@@ -12,6 +17,7 @@ def test_to_transformers_roundtrip() -> None:
     assert_to_transformers_roundtrip(
         model, ["query: what is the capital of France?", " Bonjour le monde", " Amsterdam", ""]
     )
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_load() -> None:
@@ -37,6 +43,7 @@ def test_load() -> None:
         assert model.vocabulary[token.content] == token.id
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_basic_collapse() -> None:
@@ -51,6 +58,7 @@ def test_basic_collapse() -> None:
     assert "\x85" in removed
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase() -> None:
@@ -67,6 +75,7 @@ def test_decase() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["<s>", "▁amsterdam", "</s>"]
     assert tok.encode(" Amsterdam").tokens == ["<s>", "▁amsterdam", "</s>"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase_prune() -> None:
@@ -82,6 +91,7 @@ def test_decase_prune() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["<s>", "▁amsterdam", "</s>"]
     assert tok.encode(" Amsterdam").tokens == ["<s>", "▁amsterdam", "</s>"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer() -> None:
@@ -101,6 +111,7 @@ def test_add_digits_pretokenizer() -> None:
     assert tok.encode(" 100 dollars").tokens == ["<s>", "▁100", "▁dollars", "</s>"]
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer_keep() -> None:
@@ -111,6 +122,7 @@ def test_add_digits_pretokenizer_keep() -> None:
     assert model.vocabulary_size == 250002
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_query_prefix_token() -> None:
@@ -128,6 +140,7 @@ def test_add_query_prefix_token() -> None:
     # lstrip=True, rstrip=True (defaults) cause the token to absorb surrounding whitespace
     assert tok.encode("query: multilingual search").tokens[1] == "query: "
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_tokens_to_vocabulary() -> None:
@@ -146,6 +159,7 @@ def test_add_tokens_to_vocabulary() -> None:
     for token in new_tokens:
         assert tok.encode(token).tokens == ["<s>", "▁" + token, "</s>"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_non_initial_token() -> None:
@@ -161,6 +175,7 @@ def test_add_non_initial_token() -> None:
     # " amsterdam" already splits as "▁am", "ster", "dam"; "skeletonize" attaches as a continuation.
     assert tok.encode(" amsterdamskeletonize").tokens == ["<s>", "▁am", "ster", "dam", "skeletonize", "</s>"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_multiple_prefix_tokens() -> None:
@@ -178,6 +193,7 @@ def test_add_multiple_prefix_tokens() -> None:
     assert model.vocabulary["query:"] < model.vocabulary["passage:"]
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_remove_mask_token() -> None:
@@ -196,6 +212,7 @@ def test_remove_mask_token() -> None:
     assert model.vocabulary.get("<s>") == 0
     assert model.vocabulary.get("<pad>") == 1
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_prune_added_tokens() -> None:
@@ -213,3 +230,4 @@ def test_prune_added_tokens() -> None:
     assert pruned.vocabulary_size == model.vocabulary_size - 1
     assert_vocabulary_consistent(pruned)
     call_tokenizer(pruned)
+    assert_save_pretrained_roundtrip(model)
