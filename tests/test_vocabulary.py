@@ -76,12 +76,8 @@ def test_replace_vocabulary(vocab: Vocabulary | UnigramVocabulary) -> None:
     vocab.replace_vocabulary(["new_token", "hello"])
     assert vocab.sorted_vocabulary == ["new_token", "hello"]
 
-    if isinstance(vocab, UnigramVocabulary):
-        with pytest.raises(ValueError):
-            vocab.replace_vocabulary(["a", "b", "c"])
-    else:
-        # Should not raise for regular vocabulary
-        vocab.replace_vocabulary(["only_one_token"])
+    with pytest.raises(ValueError):
+        vocab.replace_vocabulary(["a", "b", "c"])
 
     vocab.replace_vocabulary(["a", None])
     assert vocab.sorted_vocabulary == ["a"]

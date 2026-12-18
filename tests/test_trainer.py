@@ -49,7 +49,9 @@ def test_train_calls_tokenizer_train_from_iterator(model_type: ModelType, monkey
         u_root = [(t, -1.0) for t in ["[PAD]", "[UNK]", "a", " "]]
         model = Unigram(vocab=UnigramVocabulary(u_root), unk_id=1, byte_fallback=False)
     else:
-        model = WordPiece(vocab=Vocabulary(vocab), unk_token="[UNK]", continuing_subword_prefix="")
+        model = WordPiece(
+            vocab=Vocabulary(vocab), unk_token="[UNK]", continuing_subword_prefix="", max_input_chars_per_word=100
+        )
 
     tokenizer_model = TokenizerModel(model=model)
     tokenizer = tokenizer_model.to_tokenizer()

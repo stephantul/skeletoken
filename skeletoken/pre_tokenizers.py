@@ -39,12 +39,14 @@ class PreTokenizerSequence(BaseModel):
     pretokenizers: list[PreTokenizer]
 
     @property
-    def _byte_pretokenizes(self) -> bool:
-        return any(x._byte_pretokenizes for x in self.pretokenizers)
+    def byte_pretokenizes(self) -> bool:
+        """Check if the sequence contains a byte-level pretokenizer."""
+        return any(x.byte_pretokenizes for x in self.pretokenizers)
 
     @property
-    def _splits(self) -> bool:
-        return any(x._splits for x in self.pretokenizers)
+    def splits(self) -> bool:
+        """Check if any pretokenizer in the sequence splits."""
+        return any(x.splits for x in self.pretokenizers)
 
 
 class BasePretokenizer(BaseModel):
@@ -53,7 +55,12 @@ class BasePretokenizer(BaseModel):
     _byte_pretokenizes: bool = PrivateAttr(default=False)
 
     @property
-    def _splits(self) -> bool:
+    def byte_pretokenizes(self) -> bool:
+        """Check if the pretokenizer produces byte-level tokens."""
+        return self._byte_pretokenizes
+
+    @property
+    def splits(self) -> bool:
         """Most pretokenizers split."""
         return True
 
@@ -110,7 +117,7 @@ class ByteLevelPreTokenizer(BasePretokenizer):
     _byte_pretokenizes: bool = PrivateAttr(default=True)
 
     @property
-    def _splits(self) -> bool:
+    def splits(self) -> bool:
         """Only splits if use_regex is True."""
         return self.use_regex
 
@@ -198,7 +205,7 @@ class MetaspacePreTokenizer(BasePretokenizer):
     split: bool
 
     @property
-    def _splits(self) -> bool:
+    def splits(self) -> bool:
         """Splits if split is set to True."""
         return self.split
 

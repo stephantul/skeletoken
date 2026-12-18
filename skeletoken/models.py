@@ -56,7 +56,7 @@ class WordPiece(BaseModel, VocabMixinMethod[Vocabulary]):
     vocab: Vocabulary
     unk_token: str
     continuing_subword_prefix: str
-    max_input_chars_per_word: int = 100
+    max_input_chars_per_word: int
 
 
 class BPE(BaseModel, VocabMixinMethod[Vocabulary]):

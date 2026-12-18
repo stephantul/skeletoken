@@ -21,7 +21,7 @@ class ModelDelta(BaseModel):
 
     """
 
-    # Used to remap from old token ids to new token ids.
+    # Maps new token ids to old token ids.
     token_mapping: dict[int, int]
     # Used to identify which tokens go to which new ids.
     new_tokens: dict[str, int]
