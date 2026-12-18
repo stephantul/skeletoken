@@ -202,6 +202,12 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
     model._transformers_config = extract_transformers_config(hf_tokenizer)
     if emulates_prefix_space:
         model._transformers_config.pop("add_prefix_space", None)
+    if model.padding is not None:
+        model._transformers_config.pop("padding_side", None)
+        if "pad_to_multiple_of" in model._transformers_config:
+            model.padding.pad_to_multiple_of = model._transformers_config.pop("pad_to_multiple_of")
+        if "pad_token_type_id" in model._transformers_config:
+            model.padding.pad_type_id = model._transformers_config.pop("pad_token_type_id")
 
     model_max_length = hf_tokenizer.model_max_length
     if model_max_length < _UNSET_MODEL_MAX_LENGTH:
@@ -214,6 +220,9 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
             )
         else:
             model.truncation.max_length = model_max_length
+    if model.truncation is not None:
+        model.truncation.direction = TruncationDirection(hf_tokenizer.truncation_side.capitalize())
+        model._transformers_config.pop("truncation_side", None)
 
     return model
 
@@ -247,6 +256,9 @@ def convert_model_to_transformers_tokenizer(
     padding_kwargs = to_transformers_padding_kwargs(padding)
     add_prefix_space = model.adds_prefix_space
     prefix_space_kwargs = {} if add_prefix_space is None else {"add_prefix_space": add_prefix_space}
+    truncation_kwargs = (
+        {} if model.truncation is None else {"truncation_side": model.truncation.direction.value.lower()}
+    )
     config_kwargs = _drop_missing_tokens(model._transformers_config, model.vocabulary)
     flag_kwargs = {name: config_kwargs.pop(name) for name in _POST_PROCESSOR_FLAGS if name in config_kwargs}
     kwargs = {
@@ -255,6 +267,7 @@ def convert_model_to_transformers_tokenizer(
         "clean_up_tokenization_spaces": clean_up_tokenization_spaces,
         **padding_kwargs,
         **prefix_space_kwargs,
+        **truncation_kwargs,
     }
     tok = _construct_with_post_processor_flags(tokenizer_class, kwargs, flag_kwargs)
     if model.truncation is not None:

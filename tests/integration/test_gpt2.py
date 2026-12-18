@@ -3,6 +3,7 @@ from skeletoken.post_processors import ByteLevelPostProcessor
 from skeletoken.pre_tokenizers import DigitsPreTokenizer
 from tests.conftest import (
     assert_bpe_merges_consistent,
+    assert_save_pretrained_roundtrip,
     assert_to_transformers_roundtrip,
     assert_vocabulary_consistent,
     call_tokenizer,
@@ -15,6 +16,7 @@ def test_to_transformers_roundtrip() -> None:
     """Test that `to_transformers()` encodes identically to `to_tokenizer()`."""
     model = TokenizerModel.from_pretrained(_PATH)
     assert_to_transformers_roundtrip(model, ["hello world", "Skeletoken makes tokenizers easy", ""])
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_load() -> None:
@@ -36,6 +38,7 @@ def test_load() -> None:
         assert model.vocabulary[token.content] == token.id
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_basic_collapse() -> None:
@@ -50,6 +53,7 @@ def test_basic_collapse() -> None:
     assert not removed_tokens
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase() -> None:
@@ -66,6 +70,7 @@ def test_decase() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["Ġamsterdam"]
     assert tok.encode(" amsterdam").tokens == ["Ġamsterdam"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_decase_prune() -> None:
@@ -81,6 +86,7 @@ def test_decase_prune() -> None:
     tok = model.to_tokenizer()
     assert tok.encode(" amsterdam").tokens == ["Ġamsterdam"]
     assert tok.encode(" amsterdam").tokens == ["Ġamsterdam"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer() -> None:
@@ -102,6 +108,7 @@ def test_add_digits_pretokenizer() -> None:
     assert tok.encode(" hello world").tokens == ["Ġhello", "Ġworld"]
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_digits_pretokenizer_keep() -> None:
@@ -112,6 +119,7 @@ def test_add_digits_pretokenizer_keep() -> None:
     assert model.vocabulary_size == 50257
 
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_fim_special_token() -> None:
@@ -128,6 +136,7 @@ def test_add_fim_special_token() -> None:
     tok = model.to_tokenizer()
     assert tok.encode("<|fim_prefix|>").tokens == ["<|fim_prefix|>"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_multiple_fim_tokens() -> None:
@@ -147,6 +156,7 @@ def test_add_multiple_fim_tokens() -> None:
     assert model.vocabulary["<|fim_middle|>"] < model.vocabulary["<|fim_suffix|>"]
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_prune_added_tokens_keeps_unk() -> None:
@@ -161,6 +171,7 @@ def test_prune_added_tokens_keeps_unk() -> None:
     assert pruned.vocabulary_size == model.vocabulary_size
     assert_vocabulary_consistent(pruned)
     call_tokenizer(pruned)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_tokens_to_vocabulary() -> None:
@@ -179,6 +190,7 @@ def test_add_tokens_to_vocabulary() -> None:
     for token in new_tokens:
         assert tok.encode(token).tokens == [token]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_tokens_to_vocabulary_orphaned_merge_regression() -> None:
@@ -191,6 +203,7 @@ def test_add_tokens_to_vocabulary_orphaned_merge_regression() -> None:
     assert tok.encode("hellozz").tokens == ["hellozz"]
     assert tok.encode("worldzzz").tokens == ["worldzzz"]
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_non_initial_token_is_a_no_op() -> None:
@@ -200,6 +213,7 @@ def test_add_non_initial_token_is_a_no_op() -> None:
     non_initial = model.add_token_to_vocabulary("skeletonize", is_initial=False)
     assert initial.vocabulary == non_initial.vocabulary
     call_tokenizer(non_initial)
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_add_then_remove_special_token() -> None:
@@ -214,3 +228,4 @@ def test_add_then_remove_special_token() -> None:
     assert model.added_tokens.get_token("<|system|>") is None
     assert_vocabulary_consistent(model)
     call_tokenizer(model)
+    assert_save_pretrained_roundtrip(model)

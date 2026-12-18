@@ -3,7 +3,7 @@ from transformers import PreTrainedTokenizerFast
 from skeletoken import TokenizerModel
 from skeletoken.padding import PaddingDirection
 from skeletoken.truncation import Truncation, TruncationDirection, TruncationStrategy
-from tests.conftest import assert_to_transformers_roundtrip
+from tests.conftest import assert_save_pretrained_roundtrip, assert_to_transformers_roundtrip
 
 _BERT_PATH = "tests/data/bert-base-cased"
 _GPT2_PATH = "tests/data/gpt2"
@@ -19,6 +19,7 @@ def test_roundtrip_preserves_special_tokens() -> None:
     assert transformers_tokenizer.unk_token == model.unk_token
     assert transformers_tokenizer.bos_token == model.bos[0]
     assert transformers_tokenizer.eos_token == model.eos[0]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_propagates_padding_config() -> None:
@@ -35,6 +36,7 @@ def test_to_transformers_propagates_padding_config() -> None:
     assert transformers_tokenizer.padding_side == "left"
     assert transformers_tokenizer.pad_to_multiple_of == 8
     assert transformers_tokenizer.pad_token_type_id == 3
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_round_trips_clean_up_tokenization_spaces() -> None:
@@ -55,6 +57,7 @@ def test_to_transformers_round_trips_clean_up_tokenization_spaces() -> None:
     assert source.decode(ids) == "the weather isn't great, unfortunately."
     assert exported.decode(ids) == source.decode(ids)
     assert reloaded.to_tokenizer().decode(ids) == source.decode(ids)
+    assert_save_pretrained_roundtrip(reloaded)
 
 
 def test_to_transformers_propagates_add_prefix_space() -> None:
@@ -64,6 +67,7 @@ def test_to_transformers_propagates_add_prefix_space() -> None:
     transformers_tokenizer = model.to_transformers()
     assert transformers_tokenizer.add_prefix_space is True
     assert transformers_tokenizer.tokenize("hello world") == ["Ġhello", "Ġworld"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_truncation_max_length() -> None:
@@ -77,6 +81,7 @@ def test_to_transformers_truncation_max_length() -> None:
     )
     transformers_tokenizer = model.to_transformers()
     assert transformers_tokenizer.model_max_length == 16
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_does_not_mutate_padding() -> None:
@@ -100,6 +105,7 @@ def test_to_transformers_does_not_mutate_padding() -> None:
     # A second export from the same (unmutated) model must behave identically.
     second_transformers_tokenizer = model.to_transformers()
     assert second_transformers_tokenizer.pad_token == "[PAD]"
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_reflects_pad_token_change_after_warming_cache() -> None:
@@ -118,6 +124,7 @@ def test_to_transformers_reflects_pad_token_change_after_warming_cache() -> None
     assert transformers_tokenizer.pad_token == "<|pad|>"
     assert "<|pad|>" in model.vocabulary
     assert transformers_tokenizer.convert_tokens_to_ids("<|pad|>") == model.vocabulary["<|pad|>"]
+    assert_save_pretrained_roundtrip(model)
 
 
 def test_to_transformers_after_prompt_and_pad_token_change() -> None:
@@ -134,3 +141,4 @@ def test_to_transformers_after_prompt_and_pad_token_change() -> None:
     prompt_len = len(model.prompt)
     encoded = tokenizer.encode("Amsterdam")
     assert encoded.tokens[1 : 1 + prompt_len] == model.prompt
+    assert_save_pretrained_roundtrip(model)
