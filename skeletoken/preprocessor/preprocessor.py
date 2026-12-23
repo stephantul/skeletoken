@@ -7,6 +7,7 @@ from tokenizers.normalizers import Normalizer as BaseNormalizer
 from tokenizers.pre_tokenizers import PreTokenizer as BasePretokenizer
 
 from skeletoken.base import TokenizerModel
+from skeletoken.common import PathLike
 
 
 @dataclass
@@ -53,7 +54,7 @@ class Preprocessor:
         self.initial_subword_prefix = initial_subword_prefix
 
     def decode(self, sequence: str) -> Decoded:
-        """Preprocess a single sequence."""
+        """Strip subword prefixes from a single token and undo the byte-level mapping."""
         decoded, has_subword = _remove_prefix(sequence, self.continuing_subword_prefix)
         decoded, has_word = _remove_prefix(decoded, self.initial_subword_prefix)
 
@@ -67,7 +68,7 @@ class Preprocessor:
         )
 
     def decode_sequences(self, sequences: list[str]) -> list[Decoded]:
-        """Preprocess a list of sequences."""
+        """Decode a list of tokens."""
         return [self.decode(seq) for seq in sequences]
 
     def preprocess(
@@ -122,19 +123,16 @@ class Preprocessor:
     def from_tokenizer_model(cls, model: TokenizerModel) -> Preprocessor:
         """Set the normalizer and pretokenizer from a TokenizerModel."""
         tokenizer = model.to_tokenizer()
-        initial_subword_prefix = model.initial_subword_prefix
-        if model.transforms_into_bytes and not model.adds_prefix_space:
-            initial_subword_prefix = None
         return cls(
             normalizer=tokenizer.normalizer,
             pretokenizer=tokenizer.pre_tokenizer,
             byte_transformer=decoder_from_model(model),
             continuing_subword_prefix=model.continuing_subword_prefix,
-            initial_subword_prefix=initial_subword_prefix,
+            initial_subword_prefix=model.initial_subword_prefix,
         )
 
     @classmethod
-    def from_pretrained(cls, name: str) -> Preprocessor:
+    def from_pretrained(cls, name: PathLike) -> Preprocessor:
         """Create a Preprocessor from a pretrained tokenizer model name."""
         model = TokenizerModel.from_pretrained(name)
         return cls.from_tokenizer_model(model)

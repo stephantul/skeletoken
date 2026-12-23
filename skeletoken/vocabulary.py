@@ -88,7 +88,7 @@ class Vocabulary(RootModel[dict[str, int]], VocabMixin):
         self.root[token] = new_id
 
     def replace_token(self, old_token: str, new_token: str) -> None:
-        """Replace tokens."""
+        """Replace a token in the vocabulary, keeping its ID."""
         if old_token not in self.root:
             raise ValueError(f"Token '{old_token}' does not exist in vocabulary.")
         if new_token in self.root:
@@ -97,7 +97,7 @@ class Vocabulary(RootModel[dict[str, int]], VocabMixin):
         self.root[new_token] = idx
 
     def remove_token(self, token: str) -> None:
-        """Remove tokens from the vocabulary."""
+        """Remove a token from the vocabulary."""
         self.remove_tokens([token])
 
     def remove_tokens(self, tokens: Sequence[str]) -> None:
@@ -115,6 +115,8 @@ class Vocabulary(RootModel[dict[str, int]], VocabMixin):
 
     def replace_vocabulary(self, vocabulary: list[str | None]) -> None:
         """Completely replaces the vocabulary by a vocabulary of the same length."""
+        if len(vocabulary) != len(self.root):
+            raise ValueError("New vocabulary must be of the same length as the existing vocabulary.")
         vocabulary_no_none = [token for token in vocabulary if token is not None]
         self.root = {token: idx for idx, token in enumerate(vocabulary_no_none)}
 
@@ -132,7 +134,7 @@ class UnigramVocabulary(RootModel[list[tuple[str, float]]], VocabMixin):
 
     @property
     def sorted_vocabulary(self) -> list[str]:
-        """Returns the vocabulary mapping sorted by token."""
+        """Returns the tokens ordered by ascending ID."""
         return [x[0] for x in self.root]
 
     def model_post_init(self, __context: dict[Any, Any]) -> None:
@@ -149,7 +151,7 @@ class UnigramVocabulary(RootModel[list[tuple[str, float]]], VocabMixin):
         self._vocabulary[token] = len(self.root) - 1
 
     def replace_token(self, old_token: str, new_token: str) -> None:
-        """Remove a token from the vocabulary."""
+        """Replace a token in the vocabulary, keeping its ID and score."""
         if old_token not in self._vocabulary:
             raise ValueError(f"Token '{old_token}' does not exist in vocabulary.")
         if new_token in self._vocabulary:

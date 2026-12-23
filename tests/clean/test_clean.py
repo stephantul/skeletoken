@@ -101,17 +101,17 @@ def test_process() -> None:
     )
     x = _process("a", "Z", {}, p, False, False, False)
     assert x == "a"
-    x = _process("a", "Z", {}, p, False, True, False)
-    assert x == "##a"
     x = _process("a", "Z", {}, p, False, False, True)
+    assert x == "##a"
+    x = _process("a", "Z", {}, p, False, True, False)
     assert x == "Pa"
 
     # Decoding errors
-    x = _process("�", "Z", {}, p, False, False, True)
-    assert x == "Z"
-    x = _process("�ab", "Z", {}, p, False, False, True)
-    assert x == "Z"
     x = _process("�", "Z", {}, p, False, True, False)
+    assert x == "Z"
+    x = _process("�ab", "Z", {}, p, False, True, False)
+    assert x == "Z"
+    x = _process("�", "Z", {}, p, False, False, True)
     assert x == "Z"
     x = _process("�ab", "Z", {}, p, False, True, True)
     assert x == "Z"
@@ -119,9 +119,9 @@ def test_process() -> None:
     # Strings that become more than one pretoken are always None if keep = False
     x = _process("a a a", "Z", {}, p, False, True, True)
     assert x == None
-    x = _process("a a a", "Z", {}, p, False, False, True)
-    assert x == None
     x = _process("a a a", "Z", {}, p, False, True, False)
+    assert x == None
+    x = _process("a a a", "Z", {}, p, False, False, True)
     assert x == None
     x = _process("a a a", "Z", {}, p, False, False, False)
     assert x == None
@@ -129,9 +129,9 @@ def test_process() -> None:
     # Strings that become more than one pretoken are always None if keep = False
     x = _process("a a a", "Z", {}, p, True, True, True)
     assert x == "Z"
-    x = _process("a a a", "Z", {}, p, True, False, True)
-    assert x == "Z"
     x = _process("a a a", "Z", {}, p, True, True, False)
+    assert x == "Z"
+    x = _process("a a a", "Z", {}, p, True, False, True)
     assert x == "Z"
     x = _process("a a a", "Z", {}, p, True, False, False)
     assert x == "Z"
@@ -161,8 +161,8 @@ def test_process_added_token_returns_original_regardless_of_split() -> None:
         content="▁HELLO WORLD", single_word=False, normalized=False, special=False, lstrip=False, rstrip=False, id=0
     )
     added_token_dict = {"▁HELLO WORLD": at}
-    assert _process("HELLO WORLD", "▁HELLO WORLD", added_token_dict, p, False, False, True) == "▁HELLO WORLD"
-    assert _process("HELLO WORLD", "▁HELLO WORLD", added_token_dict, p, True, False, True) == "▁HELLO WORLD"
+    assert _process("HELLO WORLD", "▁HELLO WORLD", added_token_dict, p, False, True, False) == "▁HELLO WORLD"
+    assert _process("HELLO WORLD", "▁HELLO WORLD", added_token_dict, p, True, True, False) == "▁HELLO WORLD"
 
 
 def test_find_unpreprocessable_tokens() -> None:
