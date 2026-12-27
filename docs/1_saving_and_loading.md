@@ -66,7 +66,7 @@ transformers_tokenizer = model.to_transformers()
 
 ```
 
-For the transformers tokenizer conversion, is important to keep alignment with the tokenizer class. This is handled automatically, but just in case it isn't, you can pass the original tokenizer class to the converter.
+`to_transformers` returns the class the tokenizer was loaded with, so methods and attributes specific to that class keep working. If the model was not loaded from a transformers tokenizer, it returns a `PreTrainedTokenizerFast`.
 
 ```python
 from transformers import AutoTokenizer
@@ -74,16 +74,20 @@ from transformers import AutoTokenizer
 from skeletoken import TokenizerModel
 
 tokenizer = AutoTokenizer.from_pretrained("gpt2")
-print(type(tokenizer))
-# Will show
-# <class 'transformers.models.gpt2.tokenization_gpt2.GPT2Tokenizer'>
-# (with transformers>=5; older versions show GPT2TokenizerFast instead)
 model = TokenizerModel.from_transformers_tokenizer(tokenizer)
 
-other_tokenizer = model.to_transformers(tokenizer_class=type(tokenizer))
-print(type(other_tokenizer))
-
+print(type(model.to_transformers()).__name__)
+# GPT2Tokenizer
+# (GPT2TokenizerFast with transformers<5)
 ```
+
+When you save the result, the generic class is written to `tokenizer_config.json`. This is `TokenizersBackend` in `transformers>=5`, and `PreTrainedTokenizerFast` in older versions. `model.save_pretrained(path)` and `model.to_transformers().save_pretrained(path)` write the same files.
+
+This is because in `transformers>=5`, classes such as `BertTokenizer` and `GPT2Tokenizer` rebuild their normalizer, pre-tokenizer and decoder when they are loaded, so changes you made to these would be lost. The generic class loads `tokenizer.json` as is, but does not have the methods of the original class.
+
+To save a specific class, pass it as `tokenizer_class` to `to_transformers` or `save_pretrained`. With `transformers>=5`, only do this if you did not change the normalizer, pre-tokenizer or decoder.
+
+A tokenizer saved as `TokenizersBackend` cannot be loaded with `transformers<5`, because that class does not exist there.
 
 ## Saving a `TokenizerModel`
 

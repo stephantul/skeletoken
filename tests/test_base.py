@@ -1,11 +1,17 @@
+import copy
 import json
+import pickle
+from collections.abc import Callable
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
 from tokenizers import Tokenizer
 from tokenizers.models import BPE as TokenizersBPE
-from transformers import PreTrainedTokenizerFast
+from tokenizers.normalizers import Prepend
+from tokenizers.processors import TemplateProcessing
+from transformers import AutoTokenizer, PreTrainedTokenizerFast
 from transformers.models.gpt2 import GPT2Tokenizer
 
 from skeletoken.addedtoken import AddedTokens
@@ -38,6 +44,7 @@ from skeletoken.pre_tokenizers import (
     Behavior,
     BertPreTokenizer,
     ByteLevelPreTokenizer,
+    DigitsPreTokenizer,
     FixedLengthPreTokenizer,
     MetaspacePreTokenizer,
     PreTokenizerSequence,
@@ -1285,7 +1292,7 @@ def test_post_processor_state_without_post_processor(small_tokenizer: Tokenizer)
     """A tokenizer without a post-processor has no post-processor state."""
     hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer)
     hf_tokenizer.backend_tokenizer.post_processor = None
-    assert _post_processor_state(hf_tokenizer) is None
+    assert _post_processor_state(hf_tokenizer.backend_tokenizer) is None
 
 
 def test_vocabulary(small_tokenizer: Tokenizer) -> None:
@@ -2255,3 +2262,115 @@ def test_replace_token_in_vocabulary_is_initial(small_tokenizer: Tokenizer, is_i
     old = next(token for token in model.vocabulary if token not in ("x", "##x") and not token.startswith("["))
     model = model.replace_token_in_vocabulary(old, "x", is_initial=is_initial)
     assert expected in model.vocabulary
+
+
+class _MethodTokenizer(PreTrainedTokenizerFast):
+    def custom_method(self) -> str:
+        """Return a fixed string."""
+        return "custom"
+
+
+class _RebuildingTokenizer(PreTrainedTokenizerFast):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Replace the pipeline after construction."""
+        super().__init__(*args, **kwargs)
+        self.backend_tokenizer.normalizer = Prepend("x")
+        self.backend_tokenizer.post_processor = TemplateProcessing(single="[SEP] $A", special_tokens=[("[SEP]", 1)])
+
+
+class _DefaultTokenTokenizer(PreTrainedTokenizerFast):
+    def __init__(self, *args: Any, mask_token: str | None = "<default_mask>", **kwargs: Any) -> None:
+        """Set a default mask token."""
+        super().__init__(*args, mask_token=mask_token, **kwargs)
+
+
+class _VocabularyTokenizer(PreTrainedTokenizerFast):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Add a token to the vocabulary."""
+        super().__init__(*args, **kwargs)
+        self.add_tokens(["<extra>"])
+
+
+class _FailingTokenizer(PreTrainedTokenizerFast):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Raise an error."""
+        raise ValueError("no")
+
+
+def _model_with_class(small_tokenizer: Tokenizer, tokenizer_class: type[PreTrainedTokenizerFast]) -> TokenizerModel:
+    """Create a model that was loaded from the given transformers class."""
+    model = TokenizerModel.from_transformers_tokenizer(PreTrainedTokenizerFast(tokenizer_object=small_tokenizer))
+    model._original_class = tokenizer_class
+    return model
+
+
+def test_to_transformers_returns_original_class(small_tokenizer: Tokenizer) -> None:
+    """`to_transformers()` returns the class the model was loaded from."""
+    model = TokenizerModel.from_transformers_tokenizer(_MethodTokenizer(tokenizer_object=small_tokenizer))
+    converted = model.add_normalizer(LowercaseNormalizer()).to_transformers()
+    assert isinstance(converted, _MethodTokenizer)
+    assert converted.custom_method() == "custom"
+
+
+def test_to_transformers_restores_pipeline(small_tokenizer: Tokenizer) -> None:
+    """The pipeline of the model replaces a pipeline built by the original class."""
+    model = _model_with_class(small_tokenizer, _RebuildingTokenizer)
+    model.normalizer = LowercaseNormalizer()
+    converted = model.to_transformers()
+    assert type(converted) is _RebuildingTokenizer
+    expected = model.to_tokenizer().encode("Hello World").ids
+    assert converted("Hello World")["input_ids"] == expected
+
+
+def test_to_transformers_does_not_add_default_tokens(small_tokenizer: Tokenizer) -> None:
+    """Default special tokens of the original class are not added to the vocabulary."""
+    model = _model_with_class(small_tokenizer, _DefaultTokenTokenizer)
+    converted = model.to_transformers()
+    assert type(converted) is _DefaultTokenTokenizer
+    assert converted.mask_token is None
+    assert converted.get_vocab() == model.vocabulary
+
+
+@pytest.mark.parametrize("tokenizer_class", [_FailingTokenizer, _VocabularyTokenizer])
+def test_to_transformers_falls_back_to_generic_class(
+    tokenizer_class: type[PreTrainedTokenizerFast], small_tokenizer: Tokenizer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The generic class is used if the original class cannot be constructed or changes the vocabulary."""
+    model = _model_with_class(small_tokenizer, tokenizer_class)
+    assert type(model.to_transformers()) is PreTrainedTokenizerFast
+    assert f"Could not construct {tokenizer_class.__name__}" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "transform",
+    [lambda x: x, copy.deepcopy, lambda x: pickle.loads(pickle.dumps(x))],
+    ids=["direct", "deepcopy", "pickle"],
+)
+@pytest.mark.parametrize("name", ["bert-base-uncased", "gpt2"])
+def test_save_routes_are_equivalent(name: str, transform: Callable[[Any], Any], tmp_path: Path) -> None:
+    """Saving via `to_transformers()` writes the same files as `save_pretrained()`, and keeps edits on reload."""
+    original = AutoTokenizer.from_pretrained(f"tests/data/{name}")
+    assert isinstance(original, PreTrainedTokenizerFast)
+    model = TokenizerModel.from_transformers_tokenizer(original)
+    model = model.add_pre_tokenizer(DigitsPreTokenizer(individual_digits=True))
+    converted = transform(model.to_transformers())
+    assert type(converted) is type(original)
+
+    converted.save_pretrained(tmp_path / "transformers")
+    model.save_pretrained(tmp_path / "skeletoken")
+    files = {path.name: path.read_text() for path in (tmp_path / "transformers").iterdir()}
+    assert files == {path.name: path.read_text() for path in (tmp_path / "skeletoken").iterdir()}
+    assert json.loads(files["tokenizer_config.json"])["tokenizer_class"] == PreTrainedTokenizerFast.__name__
+
+    reloaded = AutoTokenizer.from_pretrained(tmp_path / "transformers")
+    assert reloaded("in 2024")["input_ids"] == model.to_tokenizer().encode("in 2024").ids
+
+
+def test_explicit_class_is_saved(tmp_path: Path) -> None:
+    """An explicitly passed class is written to the saved config."""
+    original = AutoTokenizer.from_pretrained("tests/data/gpt2")
+    assert isinstance(original, PreTrainedTokenizerFast)
+    model = TokenizerModel.from_transformers_tokenizer(original)
+    model.save_pretrained(tmp_path, tokenizer_class=type(original))
+    config = json.loads((tmp_path / "tokenizer_config.json").read_text())
+    assert config["tokenizer_class"].removesuffix("Fast") == "GPT2Tokenizer"

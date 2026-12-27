@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from tokenizers import AddedToken
+from tokenizers import AddedToken, Tokenizer
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 
 from skeletoken.common import PathLike
@@ -118,9 +120,9 @@ def rename_tokens_in_config(config: dict[str, Any], renames: dict[str, str]) -> 
     return result
 
 
-def _post_processor_state(tokenizer: PreTrainedTokenizerFast) -> Any:
-    """Return the post-processor of a transformers tokenizer, with a no-op template counted as none."""
-    post_processor = tokenizer.backend_tokenizer.post_processor
+def _post_processor_state(tokenizer: Tokenizer) -> Any:
+    """Return the state of the post-processor, with a no-op template counted as none."""
+    post_processor = tokenizer.post_processor
     if post_processor is None:
         return None
     state = json.loads(post_processor.__getstate__())
@@ -137,10 +139,71 @@ def _construct_with_post_processor_flags(
     if not flag_kwargs:
         return tokenizer
     flagged = tokenizer_class(**kwargs, **flag_kwargs)
-    if _post_processor_state(flagged) == _post_processor_state(tokenizer):
+    if _post_processor_state(flagged.backend_tokenizer) == _post_processor_state(tokenizer.backend_tokenizer):
         return flagged
     logger.warning(f"Not passing {flag_kwargs} to transformers: they would replace the tokenizer's post-processor.")
     return tokenizer
+
+
+def _component_state(component: Any) -> Any:
+    """Return the serialized state of a tokenizers component, or None."""
+    return None if component is None else component.__getstate__()
+
+
+def _restore_pipeline(tok: PreTrainedTokenizerFast, tokenizer: Tokenizer) -> None:
+    """Reset the pipeline components that the transformers class changed."""
+    backend = tok.backend_tokenizer
+    for name in ("normalizer", "pre_tokenizer", "decoder"):
+        component = getattr(tokenizer, name)
+        if _component_state(getattr(backend, name)) != _component_state(component):
+            setattr(backend, name, component)
+    if _post_processor_state(backend) != _post_processor_state(tokenizer):
+        backend.post_processor = tokenizer.post_processor
+
+
+def _save_pretrained_as_generic(
+    tok: PreTrainedTokenizerFast, save_directory: PathLike, file_names: tuple[str, ...], *args: Any, **kwargs: Any
+) -> tuple[str, ...]:
+    """Write the generic class name to the saved config, then save the tokenizer files."""
+    config_path = Path(file_names[0])
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["tokenizer_class"] = PreTrainedTokenizerFast.__name__
+    config_path.write_text(
+        json.dumps(config, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return type(tok)._save_pretrained(tok, save_directory, file_names, *args, **kwargs)
+
+
+def _added_special_tokens(tok: PreTrainedTokenizerFast, tokenizer: Tokenizer) -> dict[str, None]:
+    """Map the names of special tokens that the transformers class added to the vocabulary to None."""
+    vocabulary = tokenizer.get_vocab()
+    return {
+        name: None
+        for name, token in tok.special_tokens_map.items()
+        if isinstance(token, str) and token not in vocabulary
+    }
+
+
+def _construct_original_class(
+    original_class: type[PreTrainedTokenizerFast], kwargs: dict[str, Any], flag_kwargs: dict[str, Any]
+) -> PreTrainedTokenizerFast:
+    """Construct the original class around the tokenizer, saving as the generic class."""
+    tokenizer = kwargs["tokenizer_object"]
+    try:
+        tok = _construct_with_post_processor_flags(original_class, kwargs, flag_kwargs)
+        if added := _added_special_tokens(tok, tokenizer):
+            tok = _construct_with_post_processor_flags(original_class, {**kwargs, **added}, flag_kwargs)
+        if tok.get_vocab() != tokenizer.get_vocab():
+            raise ValueError("the class changes the vocabulary")
+    except Exception as e:
+        logger.warning(
+            f"Could not construct {original_class.__name__}: {e}. Using {PreTrainedTokenizerFast.__name__} instead."
+        )
+        return _construct_with_post_processor_flags(PreTrainedTokenizerFast, kwargs, flag_kwargs)
+    _restore_pipeline(tok, tokenizer)
+    tok._save_pretrained = functools.partial(_save_pretrained_as_generic, tok)  # type: ignore[method-assign]
+    return tok
 
 
 def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
@@ -224,6 +287,7 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
         model.truncation.direction = TruncationDirection(hf_tokenizer.truncation_side.capitalize())
         model._transformers_config.pop("truncation_side", None)
 
+    model._original_class = type(hf_tokenizer)
     return model
 
 
@@ -251,8 +315,6 @@ def convert_model_to_transformers_tokenizer(
     model.decoder = strip_clean_up_tokenization_spaces(model.decoder)
     clean_up_tokenization_spaces = model.decoder != original_decoder
     tokenizer = model.to_tokenizer()
-    if tokenizer_class is None:
-        tokenizer_class = PreTrainedTokenizerFast
     padding_kwargs = to_transformers_padding_kwargs(padding)
     add_prefix_space = model.adds_prefix_space
     prefix_space_kwargs = {} if add_prefix_space is None else {"add_prefix_space": add_prefix_space}
@@ -269,7 +331,11 @@ def convert_model_to_transformers_tokenizer(
         **prefix_space_kwargs,
         **truncation_kwargs,
     }
-    tok = _construct_with_post_processor_flags(tokenizer_class, kwargs, flag_kwargs)
+    original_class = model._original_class
+    if tokenizer_class is None and original_class not in (None, PreTrainedTokenizerFast):
+        tok = _construct_original_class(original_class, kwargs, flag_kwargs)
+    else:
+        tok = _construct_with_post_processor_flags(tokenizer_class or PreTrainedTokenizerFast, kwargs, flag_kwargs)
     if model.truncation is not None:
         tok.model_max_length = model.truncation.max_length
     tok.pad_token = pad_token

@@ -9,6 +9,7 @@ from tokenizers import Tokenizer
 from transformers import AutoTokenizer, TokenizersBackend
 
 from skeletoken import TokenizerModel
+from skeletoken.normalizers import LowercaseNormalizer
 
 _TOKENIZER_FILES = [
     "tokenizer*",
@@ -71,6 +72,8 @@ _KNOWN_FAILURES = {
         "in Python on every call."
     ),
 }
+
+_GENERIC_FALLBACK = {"PegasusTokenizer"}
 
 _SINGLE = "Hello there, General Kenobi!  ünïcödé 123 你好"
 _PAIR = "You are a bold one."
@@ -150,10 +153,30 @@ def test_converted_tokenizer_matches_original_class(class_name: str, repo: str, 
     expected = _surface(original)
 
     model = TokenizerModel.from_transformers(path)
-    assert _surface(model.to_transformers()) == expected
+    converted = model.to_transformers()
+    assert (type(converted) is type(original)) == (class_name not in _GENERIC_FALLBACK)
+    assert _surface(converted) == expected
 
     original.save_pretrained(tmp_path / "original")
     model.save_pretrained(tmp_path / "converted")
     reloaded_original = _surface(AutoTokenizer.from_pretrained(str(tmp_path / "original")))
     assert _surface(AutoTokenizer.from_pretrained(str(tmp_path / "converted"))) == reloaded_original
     assert _surface(TokenizerModel.from_pretrained(str(tmp_path / "converted")).to_transformers()) == expected
+
+
+@pytest.mark.parametrize(("class_name", "repo"), list(_REPOS.items()), ids=list(_REPOS))
+def test_edited_tokenizer_keeps_class_and_edit(class_name: str, repo: str, tmp_path: Path) -> None:
+    """An edited tokenizer keeps its class in memory, and its edit after a save and reload."""
+    path = snapshot_download(repo, allow_patterns=_TOKENIZER_FILES, local_dir=tmp_path / "source")
+    model = TokenizerModel.from_transformers(path).add_normalizer(LowercaseNormalizer())
+    text = "HELLO There"
+    generic = model.to_transformers(TokenizersBackend)
+    expected = generic(text, add_special_tokens=False)["input_ids"]
+
+    converted = model.to_transformers()
+    assert (type(converted).__name__ == class_name) == (class_name not in _GENERIC_FALLBACK)
+    assert converted(text, add_special_tokens=False)["input_ids"] == expected
+
+    converted.save_pretrained(tmp_path / "converted")
+    reloaded = AutoTokenizer.from_pretrained(str(tmp_path / "converted"))
+    assert reloaded(text, add_special_tokens=False)["input_ids"] == expected

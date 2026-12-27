@@ -3,6 +3,7 @@ from typing import Any
 
 import pytest
 from tokenizers import Tokenizer
+from transformers import PreTrainedTokenizerFast
 
 from skeletoken.base import TokenizerModel
 from skeletoken.merges import Merges
@@ -66,7 +67,9 @@ def test_train_calls_tokenizer_train_from_iterator(model_type: ModelType, monkey
     # Monkeypatch TokenizerModel.to_tokenizer to return our tokenizer
     monkeypatch.setattr(TokenizerModel, "to_tokenizer", lambda self: tokenizer)
 
+    tokenizer_model._original_class = PreTrainedTokenizerFast
     out = train_tokenizer(tokenizer_model, _dummy_data(), vocab_size=100)
+    assert out._original_class is PreTrainedTokenizerFast
 
     assert "trainer_type" in called
     assert isinstance(out, TokenizerModel)
