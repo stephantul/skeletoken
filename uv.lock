@@ -3534,7 +3534,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "sentence-transformers", marker = "extra == 'integration'" },
     { name = "sentencepiece", marker = "extra == 'dev'" },
-    { name = "tokenizers", specifier = ">=0.21.2" },
+    { name = "tokenizers", specifier = ">=0.21.2,<1" },
     { name = "transformers", specifier = ">=4.55" },
     { name = "ty", marker = "extra == 'dev'" },
 ]
