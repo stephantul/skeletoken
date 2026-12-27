@@ -6,7 +6,7 @@ dynamic = ["version"]
 requires-python = ">=3.10"
 
 dependencies = [
-    "tokenizers>=0.21.2",
+    "tokenizers>=0.21.2,<1",
     "pydantic",
     "transformers>=4.55",
     # For tokenizers loading
