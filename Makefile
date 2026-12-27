@@ -1,15 +1,15 @@
 install:
-	uv sync --all-extras
+	uv sync --all-groups
 	uv run pre-commit install
 
 test:
-	uv run pytest --cov=skeletoken --cov-report=term-missing
+	uv run pytest
 
 test-integration:
-	uv run --with torch --with sentence-transformers --with pylate pytest tests/integration
+	uv run --group integration pytest tests/integration
 
 install-no-pre-commit:
-	uv sync --all-extras
+	uv sync
 
 type-check:
 	uv run mypy skeletoken

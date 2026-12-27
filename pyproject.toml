@@ -3,11 +3,28 @@ name = "skeletoken"
 description = "Datamodels for HF tokenizers"
 readme = "README.md"
 dynamic = ["version"]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Stéphan Tulkens" }]
+keywords = ["tokenizers", "transformers", "huggingface", "nlp", "pydantic"]
+classifiers = [
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Text Processing :: Linguistic",
+    "Typing :: Typed",
+]
 
 dependencies = [
     "tokenizers>=0.21.2,<1",
-    "pydantic",
+    "pydantic>=2",
     "transformers>=4.55",
     # For tokenizers loading
     "protobuf",
@@ -15,17 +32,22 @@ dependencies = [
     "regex",
 ]
 
+[project.urls]
+Homepage = "https://github.com/stephantul/skeletoken"
+Documentation = "https://github.com/stephantul/skeletoken/tree/main/docs"
+Issues = "https://github.com/stephantul/skeletoken/issues"
+
 [build-system]
-requires = ["setuptools>=64", "setuptools_scm>=8"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
     "ipython",
     "mypy",
     "pre-commit",
     "pytest",
-    "pytest-coverage",
+    "pytest-cov",
     "ruff",
     "sentencepiece",
     "ty",
@@ -33,13 +55,12 @@ dev = [
 integration = [
     "model2vec",
     "sentence-transformers",
-    "pylate"
+    "pylate",
 ]
 
 [tool.ruff]
 exclude = [".venv/"]
 line-length = 120
-target-version = "py311"
 
 [tool.ruff.lint]
 select = [
@@ -81,14 +102,11 @@ python_version = "3.12"
 warn_unused_configs = true
 ignore_missing_imports = true
 
-[tool.setuptools]
-packages = ["skeletoken"]
+[tool.setuptools.packages.find]
+include = ["skeletoken*"]
 
 [tool.setuptools.package-data]
 skeletoken = ["py.typed"]
-
-[tool.setuptools_scm]
-# can be empty if no extra settings are needed, presence enables setuptools_scm
 
 [tool.setuptools.dynamic]
 version = {attr = "skeletoken.version.__version__"}
