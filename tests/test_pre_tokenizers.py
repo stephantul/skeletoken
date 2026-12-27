@@ -107,7 +107,7 @@ def test_pretokenizer(small_tokenizer_json: dict[str, Any], pretokenizer_type: P
 )
 def test_byte_transform(pretokenizer: PreTokenizer, should_byte_transform: bool) -> None:
     """Test whether the byte transform detection works."""
-    assert pretokenizer._byte_pretokenizes == should_byte_transform
+    assert pretokenizer.byte_pretokenizes == should_byte_transform
 
 
 @pytest.mark.parametrize(
@@ -129,7 +129,7 @@ def test_byte_transform(pretokenizer: PreTokenizer, should_byte_transform: bool)
 )
 def test_splits(pretokenizer: PreTokenizer, splits: bool) -> None:
     """Test whether a pretokenizer splits."""
-    assert pretokenizer._splits == splits
+    assert pretokenizer.splits == splits
 
 
 def test_already_adds_prefix_space() -> None:

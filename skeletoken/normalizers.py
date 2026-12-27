@@ -47,7 +47,6 @@ class BaseNormalizer(BaseModel):
 class NormalizerSequence(BaseModel):
     """A sequence of normalizers to be applied in order."""
 
-    sequence_field: str = "normalizers"
     type: Literal[NormalizerType.SEQUENCE] = NormalizerType.SEQUENCE
     normalizers: list[NormalizerDiscriminator]
 

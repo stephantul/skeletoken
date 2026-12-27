@@ -55,9 +55,9 @@ class Padding(BaseModel):
 
     """
 
-    strategy: PaddingStrategy = FixedStrategy(Fixed=0)
-    direction: PaddingDirection = PaddingDirection.RIGHT
-    pad_to_multiple_of: int | None = None
+    strategy: PaddingStrategy
+    direction: PaddingDirection
+    pad_to_multiple_of: int | None
     pad_id: int
     pad_type_id: int
     pad_token: str

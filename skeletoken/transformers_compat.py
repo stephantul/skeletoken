@@ -146,7 +146,7 @@ def _construct_with_post_processor_flags(
 def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
     cls: type[TokenizerModel], hf_tokenizer: PreTrainedTokenizerFast
 ) -> TokenizerModel:
-    """Load a HuggingFace tokenizer from a local path or a model repo."""
+    """Create a TokenizerModel from a HuggingFace tokenizer instance."""
     special_tokens = hf_tokenizer.special_tokens_map
     unk_token = special_tokens.get("unk_token", None)
     pad_token = special_tokens.get("pad_token", None)

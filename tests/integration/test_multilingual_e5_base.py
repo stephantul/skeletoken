@@ -129,7 +129,7 @@ def test_add_query_prefix_token() -> None:
     """Test adding a query prefix special token for embedding use-cases."""
     model = TokenizerModel.from_pretrained(_PATH)
     initial_size = model.vocabulary_size
-    model = model.add_addedtoken("query:", is_special=True)
+    model = model.add_addedtoken("query:", is_special=True, lstrip=True, rstrip=True)
     assert model.vocabulary_size == initial_size + 1
     assert "query:" in model.vocabulary
     added = model.added_tokens.get_token("query:")
@@ -137,7 +137,7 @@ def test_add_query_prefix_token() -> None:
     assert model.vocabulary["query:"] == added.id
     assert_vocabulary_consistent(model)
     tok = model.to_tokenizer()
-    # lstrip=True, rstrip=True (defaults) cause the token to absorb surrounding whitespace
+    # lstrip=True, rstrip=True cause the token to absorb surrounding whitespace
     assert tok.encode("query: multilingual search").tokens[1] == "query: "
     call_tokenizer(model)
     assert_save_pretrained_roundtrip(model)

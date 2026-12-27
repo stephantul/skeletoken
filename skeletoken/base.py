@@ -28,7 +28,7 @@ from skeletoken.normalizers import (
     NormalizerDiscriminator,
     NormalizerSequence,
 )
-from skeletoken.padding import Padding
+from skeletoken.padding import FixedStrategy, Padding, PaddingDirection
 from skeletoken.post_processors import (
     PostProcessorDiscriminator,
     PostProcessorSequence,
@@ -144,9 +144,9 @@ class TokenizerModel(BaseModel):
         token: str,
         is_special: bool = False,
         normalized: bool = False,
-        single_word: bool = True,
-        lstrip: bool = True,
-        rstrip: bool = True,
+        single_word: bool = False,
+        lstrip: bool = False,
+        rstrip: bool = False,
     ) -> TokenizerModel:
         """Add an added token to the tokenizer model."""
         return self.add_addedtokens([token], is_special, normalized, single_word, lstrip, rstrip)
@@ -156,9 +156,9 @@ class TokenizerModel(BaseModel):
         tokens: Sequence[str],
         is_special: bool = False,
         normalized: bool = False,
-        single_word: bool = True,
-        lstrip: bool = True,
-        rstrip: bool = True,
+        single_word: bool = False,
+        lstrip: bool = False,
+        rstrip: bool = False,
     ) -> TokenizerModel:
         """Add multiple added tokens to the tokenizer model."""
         model = self.deep_copy()
@@ -218,11 +218,11 @@ class TokenizerModel(BaseModel):
         token: str,
         is_special: bool = False,
         normalized: bool = False,
-        single_word: bool = True,
-        lstrip: bool = True,
-        rstrip: bool = True,
+        single_word: bool = False,
+        lstrip: bool = False,
+        rstrip: bool = False,
     ) -> None:
-        """Turn an existing token into an an added token and add it to added_tokens."""
+        """Turn an existing token into an added token and add it to added_tokens."""
         if token not in self.model.vocab.vocabulary:
             raise ValueError(
                 f"Token '{token}' not found in the vocabulary. Please add it first using "
@@ -306,7 +306,7 @@ class TokenizerModel(BaseModel):
         return new_token
 
     def _add_token_to_vocabulary(self, token: str, is_added_token: bool = False) -> None:
-        """Add an added token to the vocabulary."""
+        """Add a token to the vocabulary."""
         self.model.add_token(token, is_added_token=is_added_token)
 
     def replace_tokens_in_vocabulary(
@@ -314,11 +314,13 @@ class TokenizerModel(BaseModel):
         old_tokens: Sequence[str],
         new_tokens: Sequence[str],
         preprocess_tokens: bool = True,
+        is_initial: bool = True,
     ) -> TokenizerModel:
         """Replace a list of tokens with another list of tokens.
 
         The lists need to be matched: for each index in `old_tokens`, we expect a new token in `new_tokens`.
         The `preprocess_tokens` flag only applies to the new tokens, as the old tokens have been preprocessed already.
+        See `add_tokens_to_vocabulary` for the meaning of `is_initial`.
 
         This can be much faster than repeated calls to `replace_token_in_vocabulary`.
         """
@@ -330,7 +332,7 @@ class TokenizerModel(BaseModel):
             )
 
         if preprocess_tokens:
-            new_tokens = [self._preprocess_token(token) for token in new_tokens]
+            new_tokens = [self._preprocess_token(token, is_initial=is_initial) for token in new_tokens]
 
         # Strict = True is not really necessary.
         for old_token, new_token in zip(old_tokens, new_tokens, strict=True):
@@ -339,13 +341,16 @@ class TokenizerModel(BaseModel):
         return model
 
     def replace_token_in_vocabulary(
-        self, old_token: str, new_token: str, preprocess_token: bool = True
+        self, old_token: str, new_token: str, preprocess_token: bool = True, is_initial: bool = True
     ) -> TokenizerModel:
         """Replace a token with another one.
 
-        The `preprocess_token` flag only applies to the new tokens, as the old tokens have been preprocessed already.
+        The `preprocess_token` flag only applies to the new token, as the old token has been preprocessed already.
+        See `add_tokens_to_vocabulary` for the meaning of `is_initial`.
         """
-        return self.replace_tokens_in_vocabulary([old_token], [new_token], preprocess_tokens=preprocess_token)
+        return self.replace_tokens_in_vocabulary(
+            [old_token], [new_token], preprocess_tokens=preprocess_token, is_initial=is_initial
+        )
 
     def _record_rename(self, old_token: str, new_token: str) -> None:
         """Track that `old_token` became `new_token`, chaining through any prior rename."""
@@ -584,11 +589,11 @@ class TokenizerModel(BaseModel):
 
     def _add_tokens_from_post_processor(self) -> TokenizerModel:
         """Adds tokens that are in the post processor as added tokens."""
-        all_special_tokens_from_post_processor = [*(self.eos or []), *(self.bos or [])]
-        pruned = [token for token in all_special_tokens_from_post_processor if token not in self.vocabulary]
-        if not pruned:
+        assert self.post_processor is not None
+        missing = sorted(get_tokens_from_post_processor(self.post_processor) - set(self.vocabulary))
+        if not missing:
             return self
-        return self.add_addedtokens(pruned)
+        return self.add_addedtokens(missing, is_special=True)
 
     def _add_post_processor_inplace(self, post_processor: PostProcessorDiscriminator) -> None:
         """Add a post-processor to the tokenizer model in place."""
@@ -648,8 +653,8 @@ class TokenizerModel(BaseModel):
         if path.exists() and path.is_dir():
             try:
                 return cls.from_transformers(str(path))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.info(f"Tried to load tokenizer as a Hugging Face tokenizer, but failed: {e}")
             if not (path / "tokenizer.json").exists():
                 raise FileNotFoundError(
                     f"No tokenizer.json found in the directory: {path}. Please provide a valid path."
@@ -668,7 +673,6 @@ class TokenizerModel(BaseModel):
             return cls.from_transformers(str(path_or_repo))
         except Exception as e:
             logger.info(f"Tried to load tokenizer as a Hugging Face tokenizer, but failed: {e}")
-            pass
         tokenizer = Tokenizer.from_pretrained(str(path_or_repo))
 
         return cls.from_tokenizer(tokenizer)
@@ -707,7 +711,7 @@ class TokenizerModel(BaseModel):
         This is a bit more complicated, because the pretokenizer can be a sequence of pretokenizers,
         and the normalizer can also be a sequence of normalizers.
         """
-        if self.pre_tokenizer is not None and self.pre_tokenizer._byte_pretokenizes:
+        if self.pre_tokenizer is not None and self.pre_tokenizer.byte_pretokenizes:
             return True
         if self.normalizer is not None and self.normalizer.byte_normalizes:
             return True
@@ -722,7 +726,7 @@ class TokenizerModel(BaseModel):
 
     @property
     def eos_ids(self) -> list[int] | None:
-        """Get the end-of-sequence tokens."""
+        """Get the end-of-sequence token ids."""
         if eos_tokens := self.eos:
             return self.tokens_to_ids(eos_tokens)
         return None
@@ -736,7 +740,7 @@ class TokenizerModel(BaseModel):
 
     @property
     def bos_ids(self) -> list[int] | None:
-        """Get the end-of-sequence tokens."""
+        """Get the beginning-of-sequence token ids."""
         if bos_tokens := self.bos:
             return self.tokens_to_ids(bos_tokens)
         return None
@@ -746,7 +750,7 @@ class TokenizerModel(BaseModel):
         """Whether the tokenizer can split the string somehow."""
         if self.pre_tokenizer is None:
             return False
-        return self.pre_tokenizer._splits
+        return self.pre_tokenizer.splits
 
     @property
     def continuing_subword_prefix(self) -> str | None:
@@ -754,12 +758,12 @@ class TokenizerModel(BaseModel):
         return get_continuing_subword_prefix_token(self.model)
 
     @continuing_subword_prefix.setter
-    def continuing_subword_prefix(self, prefix: str) -> None:
-        """Set the continuing subword prefix and re-encode the vocabulary."""
+    def continuing_subword_prefix(self, prefix: str | None) -> None:
+        """Set the continuing subword prefix and re-encode the vocabulary. `None` removes the prefix."""
         old_preprocessor = self.preprocessor
         self._preprocessor = None
         self._tokenizer = None
-        set_continuing_subword_prefix_token(self.model, prefix)
+        set_continuing_subword_prefix_token(self.model, prefix or "")
         new_preprocessor = self.preprocessor
         self._consolidate(
             keep=True,
@@ -773,7 +777,7 @@ class TokenizerModel(BaseModel):
         # Initial subword prefixes are not handled by the model, but added
         # by pretokenizers
         if self.transforms_into_bytes:
-            return "Ġ"
+            return "Ġ" if self.adds_prefix_space else None
         if self.pre_tokenizer is None:
             return None
         return get_metaspace(self.pre_tokenizer)
@@ -876,7 +880,14 @@ class TokenizerModel(BaseModel):
             if token not in self.model.vocab:
                 self.model.vocab.add_token(token)
             index = self.model.vocab[token]
-            self.padding = Padding(pad_id=index, pad_type_id=0, pad_token=token)
+            self.padding = Padding(
+                strategy=FixedStrategy(Fixed=0),
+                direction=PaddingDirection.RIGHT,
+                pad_to_multiple_of=None,
+                pad_id=index,
+                pad_type_id=0,
+                pad_token=token,
+            )
         elif token in self.model.vocab:
             logger.info(f"Changing padding token to existing token '{token}'.")
             self.padding.pad_id = self.model.vocab[token]
@@ -897,7 +908,7 @@ class TokenizerModel(BaseModel):
 
     @classmethod
     def from_transformers_tokenizer(cls: type[TokenizerModel], hf_tokenizer: PreTrainedTokenizerFast) -> TokenizerModel:
-        """Load a HuggingFace tokenizer from a local path or a model repo."""
+        """Create a TokenizerModel from a HuggingFace tokenizer instance."""
         return convert_transformers_tokenizer_to_model(cls, hf_tokenizer)
 
     @classmethod
@@ -964,9 +975,9 @@ class TokenizerModel(BaseModel):
 
     @property
     def adds_prefix_space(self) -> bool | None:
-        """Return True if the tokenizer insertsa prefix space.
+        """Return True if the tokenizer inserts a prefix space.
 
-        This property returns a `bool` if and only if it has a BytePreTokenizer. In any other case,
+        This property returns a `bool` if and only if it has a ByteLevelPreTokenizer. In any other case,
         None will be returned.
         """
         if self.pre_tokenizer is None:
@@ -990,10 +1001,8 @@ class TokenizerModel(BaseModel):
         """Prune all added tokens that don't play a role in the model."""
         # Collect all added tokens that are useful.
         tokens_to_keep: set[str] = set()
-        if eos := self.eos:
-            tokens_to_keep.update(eos)
-        if bos := self.bos:
-            tokens_to_keep.update(bos)
+        if self.post_processor is not None:
+            tokens_to_keep.update(get_tokens_from_post_processor(self.post_processor))
         if unk_token := self.unk_token:
             tokens_to_keep.add(unk_token)
         if pad_token := self.pad_token:
@@ -1002,9 +1011,7 @@ class TokenizerModel(BaseModel):
         added_tokens_to_remove = [
             token.content for token in self.added_tokens.root if token.content not in tokens_to_keep
         ]
-        model = self.remove_tokens_from_vocabulary(added_tokens_to_remove)
-        model._remap_added_token_ids()
-        return model
+        return self.remove_tokens_from_vocabulary(added_tokens_to_remove)
 
     def to_normal_form(self) -> TokenizerModel:
         """Convert the tokenizer model to a normal model."""
@@ -1015,7 +1022,7 @@ class TokenizerModel(BaseModel):
             return model
         model.initial_subword_prefix = " "
         if model.continuing_subword_prefix:
-            model.continuing_subword_prefix = ""
+            model.continuing_subword_prefix = None
 
         return model
 
@@ -1053,9 +1060,9 @@ class TokenizerModel(BaseModel):
 
         If the post-processor already inserts a beginning-of-sequence token (e.g. `[CLS]`), the
         prompt is inserted right after it, so every sequence starts with e.g. `[CLS] search query:`
-        instead of just `[CLS]`. If there is no such token, a BOS slot holding just the prompt is
-        created (added to an existing TemplatePostProcessor, or a new one if there is none). Set to
-        `None` to remove a previously set prompt.
+        instead of just `[CLS]`. If there is no such token, a slot holding just the prompt is
+        inserted at the front (of an existing TemplatePostProcessor, or a new one if there is none).
+        The prompt is never reported as `bos`. Set to `None` to remove a previously set prompt.
         """
         if prompt is None:
             self.post_processor = unset_prompt_in_post_processor(self.post_processor)

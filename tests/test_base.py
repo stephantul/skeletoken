@@ -22,7 +22,7 @@ from skeletoken.normalizers import (
     PrependNormalizer,
     ReplaceNormalizer,
 )
-from skeletoken.padding import Padding
+from skeletoken.padding import FixedStrategy, Padding, PaddingDirection
 from skeletoken.post_processors import (
     BertPostProcessor,
     ByteLevelPostProcessor,
@@ -592,7 +592,7 @@ def test_eos(small_tokenizer: Tokenizer) -> None:
             BertPostProcessor(sep=("[SEP]", 1), cls=("[CLS]", 0)),
         ]
     )
-    assert model.eos is None
+    assert model.eos == ["[SEP]"]
 
     call_tokenizer(model)
 
@@ -617,7 +617,7 @@ def test_bos(small_tokenizer: Tokenizer) -> None:
             BertPostProcessor(sep=("[SEP]", 1), cls=("[CLS]", 0)),
         ]
     )
-    assert model.bos is None
+    assert model.bos == ["[CLS]"]
 
     call_tokenizer(model)
 
@@ -647,15 +647,15 @@ def test_set_prompt_inserts_slot_when_no_post_processor(small_tokenizer: Tokeniz
 
     model.prompt = "a b c"
     assert model.prompt == ["a", "b", "c"]
-    assert model.bos == ["a", "b", "c"]
-    assert model.bos_ids == [5, 6, 7]
+    assert model.bos is None
+    assert model.bos_ids is None
     encoding = model.tokenizer.encode("a")
     assert encoding.tokens == ["a", "b", "c", "a"]
 
     # Re-setting an already-synthetic prompt-only slot replaces it outright.
     model.prompt = "b"
     assert model.prompt == ["b"]
-    assert model.bos == ["b"]
+    assert model.bos is None
 
     # Unsetting fully reverts to having no post-processor at all.
     model.prompt = None
@@ -681,7 +681,7 @@ def test_set_prompt_inserts_slot_when_template_has_no_bos(small_tokenizer: Token
 
     model.prompt = "a b"
     assert model.prompt == ["a", "b"]
-    assert model.bos == ["a", "b"]
+    assert model.bos is None
     assert model.eos == ["[SEP]"]
     encoding = model.tokenizer.encode("a")
     assert encoding.tokens == ["a", "b", "a", "[SEP]"]
@@ -863,7 +863,14 @@ def test_get_padding_token(small_tokenizer: Tokenizer) -> None:
     assert model.padding is None
     assert model.pad_token is None
 
-    model.padding = Padding(pad_token="[PAD]", pad_id=3, pad_type_id=0)
+    model.padding = Padding(
+        strategy=FixedStrategy(Fixed=0),
+        direction=PaddingDirection.RIGHT,
+        pad_to_multiple_of=None,
+        pad_token="[PAD]",
+        pad_id=3,
+        pad_type_id=0,
+    )
     assert model.pad_token == "[PAD]"
 
     call_tokenizer(model)
@@ -1792,10 +1799,10 @@ def test_prune_added_tokens(small_tokenizer_json: dict[str, Any]) -> None:
     model = model.add_post_processor(
         RobertaPostProcessor(sep=("[B]", 0), cls=("[A]", 1), trim_offsets=True, add_prefix_space=True)
     )
-    assert [x.content for x in model.added_tokens.root] == ["[UNK]", "jello", "[B]", "[A]"]
+    assert [x.content for x in model.added_tokens.root] == ["[UNK]", "jello", "[A]", "[B]"]
     model = model.prune_added_tokens()
 
-    assert [x.content for x in model.added_tokens.root] == ["[UNK]", "jello", "[B]", "[A]"]
+    assert [x.content for x in model.added_tokens.root] == ["[UNK]", "jello", "[A]", "[B]"]
 
 
 def test_prune_added_tokens_post_processor(
@@ -2169,3 +2176,82 @@ def test_to_normal_form_no_op_for_byte_transforming_model(small_tokenizer: Token
     assert normal is not model
 
     call_tokenizer(normal)
+
+
+def test_prune_added_tokens_keeps_tokens_in_post_processor_sequence(small_tokenizer: Tokenizer) -> None:
+    """Pruning keeps tokens referenced by a template nested inside a PostProcessorSequence."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer).add_addedtokens(["[X]", "[Y]", "[Z]"])
+    template = TemplatePostProcessor.from_tokens(("[X]", model.vocabulary["[X]"]), ("[Y]", model.vocabulary["[Y]"]))
+    model = model.add_post_processor(
+        PostProcessorSequence(
+            processors=[ByteLevelPostProcessor(add_prefix_space=False, trim_offsets=False, use_regex=False), template]
+        )
+    )
+    assert model.bos == ["[X]"]
+    assert model.eos == ["[Y]"]
+
+    model = model.prune_added_tokens()
+
+    contents = [x.content for x in model.added_tokens.root]
+    assert "[X]" in contents
+    assert "[Y]" in contents
+    assert "[Z]" not in contents
+    call_tokenizer(model)
+
+
+def test_add_post_processor_adds_missing_tokens_as_special(small_tokenizer: Tokenizer) -> None:
+    """Tokens referenced by a new post-processor that are missing from the vocabulary become special added tokens."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    model = model.add_post_processor(BertPostProcessor(sep=("[NEWSEP]", 0), cls=("[NEWCLS]", 0)))
+
+    for token in ("[NEWSEP]", "[NEWCLS]"):
+        added = model.added_tokens.get_token(token)
+        assert added is not None
+        assert added.special
+    assert model.eos_ids == [model.vocabulary["[NEWSEP]"]]
+    assert model.bos_ids == [model.vocabulary["[NEWCLS]"]]
+
+
+def test_prompt_after_bos_keeps_bos(small_tokenizer: Tokenizer) -> None:
+    """Setting a prompt after an existing BOS keeps that BOS as `bos`."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    model = model.add_pre_tokenizer(WhitespaceSplitPreTokenizer())
+    model.post_processor = TemplatePostProcessor.from_tokens(
+        ("[CLS]", model.vocabulary["[CLS]"]), ("[SEP]", model.vocabulary["[SEP]"])
+    )
+    model.prompt = "a b"
+    assert model.bos == ["[CLS]"]
+    assert model.eos == ["[SEP]"]
+
+
+def test_normalizer_sequence_serialization_has_no_extra_fields(small_tokenizer: Tokenizer) -> None:
+    """A normalizer sequence serializes only `type` and `normalizers`."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    model = model.add_normalizer(LowercaseNormalizer()).add_normalizer(NFKCNormalizer())
+    assert set(json.loads(model.model_dump_json())["normalizer"]) == {"type", "normalizers"}
+
+
+def test_initial_subword_prefix_byte_level_without_prefix_space(small_tokenizer: Tokenizer) -> None:
+    """A byte-level model that doesn't add a prefix space has no initial subword prefix."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    model.pre_tokenizer = ByteLevelPreTokenizer(add_prefix_space=False, use_regex=True, trim_offsets=True)
+    assert model.initial_subword_prefix is None
+    assert model.preprocessor.initial_subword_prefix is None
+
+
+def test_unset_continuing_subword_prefix_with_none(small_tokenizer: Tokenizer) -> None:
+    """Setting the continuing subword prefix to None removes it."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    assert model.continuing_subword_prefix == "##"
+    model.continuing_subword_prefix = None
+    assert model.continuing_subword_prefix == ""
+    call_tokenizer(model)
+
+
+@pytest.mark.parametrize("is_initial,expected", [(True, "x"), (False, "##x")])
+def test_replace_token_in_vocabulary_is_initial(small_tokenizer: Tokenizer, is_initial: bool, expected: str) -> None:
+    """`is_initial` controls whether the replacement gets a continuing subword prefix."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    old = next(token for token in model.vocabulary if token not in ("x", "##x") and not token.startswith("["))
+    model = model.replace_token_in_vocabulary(old, "x", is_initial=is_initial)
+    assert expected in model.vocabulary

@@ -232,7 +232,10 @@ PostProcessorDiscriminator = Annotated[PostProcessor, Field(discriminator="type"
 def get_bos_token_from_post_processor(post_processor: PostProcessor) -> list[str] | None:
     """Get the beginning-of-sequence token from a post-processor."""
     if isinstance(post_processor, PostProcessorSequence):
-        return None
+        return next(
+            (bos for p in post_processor.processors if (bos := get_bos_token_from_post_processor(p)) is not None),
+            None,
+        )
     if isinstance(post_processor, ByteLevelPostProcessor):
         return None
     if isinstance(post_processor, RobertaPostProcessor | BertPostProcessor):
@@ -242,6 +245,8 @@ def get_bos_token_from_post_processor(post_processor: PostProcessor) -> list[str
         if not single_encoding or single_encoding[0].type != TokenType.SPECIAL:
             return None
         identifier = single_encoding[0].id
+        if identifier == _PROMPT_SPECIAL_TOKEN_ID:
+            return None
         info = post_processor.special_tokens.get(identifier)
         return info.tokens if info is not None else None
 
@@ -249,7 +254,10 @@ def get_bos_token_from_post_processor(post_processor: PostProcessor) -> list[str
 def get_eos_token_from_post_processor(post_processor: PostProcessor) -> list[str] | None:
     """Get the end-of-sequence token from a post-processor."""
     if isinstance(post_processor, PostProcessorSequence):
-        return None
+        return next(
+            (eos for p in post_processor.processors if (eos := get_eos_token_from_post_processor(p)) is not None),
+            None,
+        )
     if isinstance(post_processor, ByteLevelPostProcessor):
         return None
     if isinstance(post_processor, RobertaPostProcessor | BertPostProcessor):
@@ -275,9 +283,9 @@ def get_prompt_from_post_processor(post_processor: PostProcessor | None) -> list
 
 def _prompt_insertion_index(tokens: TokenSequence) -> int:
     """Index of a prompt: right after an initial special token, else the front."""
-    if not tokens:
-        return 0
-    return tokens[0].type == TokenType.SPECIAL
+    if tokens and tokens[0].type == TokenType.SPECIAL:
+        return 1
+    return 0
 
 
 def set_prompt_in_post_processor(

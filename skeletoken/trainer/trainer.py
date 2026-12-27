@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Iterator
 
 from tokenizers import AddedToken as TokenizersAddedToken
@@ -9,10 +10,15 @@ from skeletoken.models import BPE, ModelType, Unigram, WordPiece
 
 
 def _convert_to_added_tokens(tokens: list[AddedToken]) -> list[TokenizersAddedToken]:
-    """Convert a list of strings to a list of AddedToken objects."""
+    """Convert a list of skeletoken AddedTokens to tokenizers AddedTokens."""
     return [
         TokenizersAddedToken(
-            content=token.content, single_word=token.single_word, lstrip=token.lstrip, rstrip=token.rstrip
+            content=token.content,
+            single_word=token.single_word,
+            lstrip=token.lstrip,
+            rstrip=token.rstrip,
+            normalized=token.normalized,
+            special=token.special,
         )
         for token in tokens
     ]
@@ -72,4 +78,6 @@ def train_tokenizer(model: TokenizerModel, data: Iterator[str], vocab_size: int)
         raise ValueError(f"Unknown model type: {model_type}")
 
     tokenizer.train_from_iterator(data, trainer)
-    return TokenizerModel.from_tokenizer(tokenizer)
+    trained = type(model).from_tokenizer(tokenizer)
+    trained._transformers_config = copy.deepcopy(model._transformers_config)
+    return trained
