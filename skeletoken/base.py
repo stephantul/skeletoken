@@ -22,6 +22,7 @@ from skeletoken.models import (
     convert_to_unigram,
     get_continuing_subword_prefix_token,
     set_continuing_subword_prefix_token,
+    squared_length_scores,
 )
 from skeletoken.normalizers import (
     LowercaseNormalizer,
@@ -1043,7 +1044,7 @@ class TokenizerModel(BaseModel):
         return model
 
     def to_flota(self, with_prefix: bool = False) -> TokenizerModel:
-        """Convert a model to a flota model."""
+        """Convert to a Unigram model that uses as few tokens as possible, and prefers longer tokens in a tie."""
         model = self.to_normal_form()
         # This is necessary because FLOTA
         # requires start of word tokens to be preferred
@@ -1061,7 +1062,7 @@ class TokenizerModel(BaseModel):
                     model = model.remove_tokens_from_vocabulary(duplicates)
             model.initial_subword_prefix = None
 
-        model.model = convert_to_unigram(model.model, {})
+        model.model = convert_to_unigram(model.model, squared_length_scores(model.sorted_vocabulary))
         return model
 
     @property
