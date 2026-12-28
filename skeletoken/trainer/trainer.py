@@ -7,6 +7,7 @@ from tokenizers.trainers import BpeTrainer, UnigramTrainer, WordPieceTrainer
 from skeletoken.addedtoken import AddedToken
 from skeletoken.base import TokenizerModel
 from skeletoken.models import BPE, ModelType, Unigram, WordPiece
+from skeletoken.transformers_compat import sync_sequence_tokens
 
 
 def _convert_to_added_tokens(tokens: list[AddedToken]) -> list[TokenizersAddedToken]:
@@ -80,5 +81,5 @@ def train_tokenizer(model: TokenizerModel, data: Iterator[str], vocab_size: int)
     tokenizer.train_from_iterator(data, trainer)
     trained = type(model).from_tokenizer(tokenizer)
     trained._original_class = model._original_class
-    trained._transformers_config = copy.deepcopy(model._transformers_config)
+    trained._transformers_config = copy.deepcopy(sync_sequence_tokens(model))
     return trained

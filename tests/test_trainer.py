@@ -8,6 +8,7 @@ from transformers import PreTrainedTokenizerFast
 from skeletoken.base import TokenizerModel
 from skeletoken.merges import Merges
 from skeletoken.models import BPE, ModelType, Unigram, WordPiece
+from skeletoken.post_processors import BertPostProcessor
 from skeletoken.trainer import train_tokenizer
 from skeletoken.vocabulary import UnigramVocabulary, Vocabulary
 
@@ -99,3 +100,15 @@ def test_train_unknown_model_raises() -> None:
 
     with pytest.raises(ValueError):
         train_tokenizer(fake, _dummy_data(), vocab_size=10)  # type: ignore
+
+
+def test_train_keeps_changed_post_processor_tokens(small_tokenizer: Tokenizer) -> None:
+    """Bos and eos tokens from a post-processor changed before training are passed on after training."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[CLS]", eos_token="[SEP]")
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model = model.add_addedtokens(["<s>", "</s>"], is_special=True)
+    vocabulary = model.vocabulary
+    model.post_processor = BertPostProcessor(cls=("<s>", vocabulary["<s>"]), sep=("</s>", vocabulary["</s>"]))
+    converted = train_tokenizer(model, _dummy_data(), vocab_size=200).to_transformers()
+    assert converted.bos_token == "<s>"
+    assert converted.eos_token == "</s>"

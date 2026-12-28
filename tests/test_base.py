@@ -12,7 +12,7 @@ from tokenizers.decoders import Fuse
 from tokenizers.models import BPE as TokenizersBPE
 from tokenizers.normalizers import Lowercase, Prepend
 from tokenizers.pre_tokenizers import Whitespace
-from tokenizers.processors import TemplateProcessing
+from tokenizers.processors import BertProcessing, TemplateProcessing
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
 from transformers.models.gpt2 import GPT2Tokenizer
 
@@ -57,6 +57,7 @@ from skeletoken.pre_tokenizers import (
     to_tokenizers_pretokenizer,
 )
 from skeletoken.transformers_compat import (
+    _TRANSFORMERS_FILES,
     _drop_missing_tokens,
     _post_processor_state,
     _sync_extra_ids,
@@ -413,12 +414,53 @@ def test_from_pretrained_falls_back_when_transformers_loading_fails(
 
     with TemporaryDirectory() as temp_dir:
         small_tokenizer.save(f"{temp_dir}/tokenizer.json")
+        (Path(temp_dir) / "config.json").write_text("{}", encoding="utf-8")
 
         model = TokenizerModel.from_pretrained(temp_dir)
 
         assert model.version == "1.0"
         assert isinstance(model.model, WordPiece)
         assert isinstance(model.added_tokens, AddedTokens)
+
+
+def test_from_pretrained_without_transformers_files(
+    small_tokenizer: Tokenizer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A tokenizer.json without transformers files next to it is loaded without transformers."""
+
+    def _fail(cls: type[TokenizerModel], path: Any) -> TokenizerModel:
+        pytest.fail("transformers was used")
+
+    monkeypatch.setattr(TokenizerModel, "from_transformers", classmethod(_fail))
+    directory = tmp_path / "llama"
+    directory.mkdir()
+    small_tokenizer.save(str(directory / "tokenizer.json"))
+    (directory / "README.md").write_text("# llama", encoding="utf-8")
+    model = TokenizerModel.from_pretrained(directory)
+    expected = TokenizerModel.from_tokenizer(small_tokenizer)
+    assert model.model_dump() == expected.model_dump()
+
+
+@pytest.mark.parametrize("name", _TRANSFORMERS_FILES)
+def test_from_pretrained_with_transformers_files(
+    name: str, small_tokenizer: Tokenizer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A tokenizer.json with a transformers file next to it is loaded with transformers."""
+    expected = TokenizerModel.from_tokenizer(small_tokenizer)
+    monkeypatch.setattr(TokenizerModel, "from_transformers", classmethod(lambda cls, path: expected))
+    small_tokenizer.save(str(tmp_path / "tokenizer.json"))
+    (tmp_path / name).touch()
+    assert TokenizerModel.from_pretrained(tmp_path) is expected
+
+
+def test_from_pretrained_without_tokenizer_json(
+    small_tokenizer: Tokenizer, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A directory without a tokenizer.json is loaded with transformers."""
+    expected = TokenizerModel.from_tokenizer(small_tokenizer)
+    monkeypatch.setattr(TokenizerModel, "from_transformers", classmethod(lambda cls, path: expected))
+    (tmp_path / "vocab.txt").touch()
+    assert TokenizerModel.from_pretrained(tmp_path) is expected
 
 
 def test_make_greedy(small_tokenizer: Tokenizer) -> None:
@@ -1226,6 +1268,30 @@ def test_to_transformers_drops_removed_special_tokens(transformers_tokenizer: Pr
     model = TokenizerModel.from_transformers_tokenizer(transformers_tokenizer)
     model = model.remove_token_from_vocabulary(mask_token)
     assert model.to_transformers().mask_token is None
+
+
+def test_to_transformers_follows_changed_post_processor(small_tokenizer: Tokenizer) -> None:
+    """A post-processor changed after loading determines the bos and eos tokens."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[CLS]", eos_token="[SEP]")
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    vocabulary = model.vocabulary
+    model.post_processor = BertPostProcessor(cls=("[MASK]", vocabulary["[MASK]"]), sep=("[PAD]", vocabulary["[PAD]"]))
+    converted = model.to_transformers()
+    assert converted.bos_token == "[MASK]"
+    assert converted.eos_token == "[PAD]"
+
+
+def test_to_transformers_keeps_config_with_unchanged_post_processor(small_tokenizer: Tokenizer) -> None:
+    """Configured bos and eos tokens are kept if the post-processor is only affected by a rename."""
+    vocabulary = small_tokenizer.get_vocab()
+    small_tokenizer.post_processor = BertProcessing(("[SEP]", vocabulary["[SEP]"]), ("[CLS]", vocabulary["[CLS]"]))
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer, bos_token="[MASK]")
+    model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
+    model = model.replace_token_in_vocabulary("[CLS]", "<s>", preprocess_token=False)
+    assert model.bos == ["<s>"]
+    converted = model.to_transformers()
+    assert converted.bos_token == "[MASK]"
+    assert converted.eos_token is None
 
 
 def test_to_transformers_follows_renamed_special_tokens(small_tokenizer: Tokenizer) -> None:
