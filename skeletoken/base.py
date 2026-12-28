@@ -56,6 +56,7 @@ from skeletoken.transformers_compat import (
     compare_to_saved_tokenizer,
     convert_model_to_transformers_tokenizer,
     convert_transformers_tokenizer_to_model,
+    has_transformers_files,
     load_transformers_model,
     rename_tokens_in_config,
     warn_if_saved_tokenizer_differs,
@@ -654,10 +655,11 @@ class TokenizerModel(BaseModel):
         """Create a TokenizerModel from a pretrained tokenizer."""
         path = Path(path_or_repo)
         if path.exists() and path.is_dir():
-            try:
-                return cls.from_transformers(str(path))
-            except Exception as e:
-                logger.info(f"Tried to load tokenizer as a Hugging Face tokenizer, but failed: {e}")
+            if not (path / "tokenizer.json").exists() or has_transformers_files(path):
+                try:
+                    return cls.from_transformers(str(path))
+                except Exception as e:
+                    logger.info(f"Tried to load tokenizer as a Hugging Face tokenizer, but failed: {e}")
             if not (path / "tokenizer.json").exists():
                 raise FileNotFoundError(
                     f"No tokenizer.json found in the directory: {path}. Please provide a valid path."

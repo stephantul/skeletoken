@@ -63,6 +63,16 @@ _TOKEN_COLLECTION_KEYS = frozenset(
     {"additional_special_tokens", "extra_special_tokens", "model_specific_special_tokens"}
 )
 
+# The files, besides tokenizer.json, that transformers reads tokenizer settings from.
+_TRANSFORMERS_FILES = (
+    "config.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "added_tokens.json",
+    "chat_template.jinja",
+    "additional_chat_templates",
+)
+
 _POST_PROCESSOR_FLAGS = ("add_bos_token", "add_eos_token")
 
 _RESOLVED_ATTRIBUTE_DEFAULTS: dict[str, Any] = {
@@ -76,6 +86,11 @@ _RESOLVED_ATTRIBUTE_DEFAULTS: dict[str, Any] = {
     "chat_template": None,
     "response_schema": None,
 }
+
+
+def has_transformers_files(path: Path) -> bool:
+    """Whether a directory has files that transformers reads tokenizer settings from."""
+    return any((path / name).exists() for name in _TRANSFORMERS_FILES)
 
 
 def extract_transformers_config(hf_tokenizer: PreTrainedTokenizerFast) -> dict[str, Any]:
@@ -137,6 +152,22 @@ def rename_tokens_in_config(config: dict[str, Any], renames: dict[str, str]) -> 
         else:
             result[key] = value
     return result
+
+
+def sync_sequence_tokens(model: TokenizerModel) -> dict[str, Any]:
+    """Return the transformers config, with bos and eos taken from the post-processor if it changed them."""
+    config = dict(model._transformers_config)
+    original = model._original_tokenizer
+    for name, tokens, original_tokens in (("bos", model.bos, original.bos), ("eos", model.eos, original.eos)):
+        if not tokens:
+            continue
+        if model._transformers_config and [model._content_history.get(t, t) for t in tokens] == original_tokens:
+            continue
+        if len(tokens) > 1:
+            logger.warning(f"Tokenizer has multiple {name} tokens: {tokens}. Not setting it automatically.")
+        else:
+            config[f"{name}_token"] = tokens[0]
+    return config
 
 
 def _post_processor_state(tokenizer: Tokenizer) -> Any:
@@ -392,7 +423,7 @@ def convert_model_to_transformers_tokenizer(
     truncation_kwargs = (
         {} if model.truncation is None else {"truncation_side": model.truncation.direction.value.lower()}
     )
-    config_kwargs = _sync_extra_ids(_drop_missing_tokens(model._transformers_config, model.vocabulary))
+    config_kwargs = _sync_extra_ids(_drop_missing_tokens(sync_sequence_tokens(model), model.vocabulary))
     flag_kwargs = {name: config_kwargs.pop(name) for name in _POST_PROCESSOR_FLAGS if name in config_kwargs}
     kwargs = {
         **config_kwargs,
@@ -417,15 +448,5 @@ def convert_model_to_transformers_tokenizer(
         # transformers doesn't copy these from init_kwargs onto live attributes.
         tok.pad_to_multiple_of = padding.pad_to_multiple_of
         tok._pad_token_type_id = padding.pad_type_id
-    if model.bos and not model._transformers_config:
-        if len(model.bos) > 1:
-            logger.warning(f"Tokenizer has multiple bos tokens: {model.bos}. Not setting it automatically.")
-        else:
-            tok.bos_token = model.bos[0]
-    if model.eos and not model._transformers_config:
-        if len(model.eos) > 1:
-            logger.warning(f"Tokenizer has multiple eos tokens: {model.eos}. Not setting it automatically.")
-        else:
-            tok.eos_token = model.eos[0]
 
     return tok
