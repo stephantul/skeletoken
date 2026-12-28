@@ -168,6 +168,35 @@ print([greedy_tokenizer.encode(x).tokens for x in [" hellooo", " bluetooth"]])
 
 ```
 
+### Making a FLOTA tokenizer
+
+FLOTA (Few Longest Token Approximation) was introduced in [An Embarrassingly Simple Method to Mitigate Undesirable Properties of Pretrained Language Model Tokenizers](https://aclanthology.org/2022.acl-short.43.pdf) (Hofmann et al., 2022). It keeps the vocabulary of a tokenizer, but splits words into a few long tokens, which tends to preserve their morphological structure. Use `to_flota` to convert a tokenizer:
+
+```python
+from tokenizers import Tokenizer
+from skeletoken import TokenizerModel
+
+model_name = "bert-base-uncased"
+
+tokenizer = Tokenizer.from_pretrained(model_name)
+
+print([tokenizer.encode(x, add_special_tokens=False).tokens for x in ["undesirable", "superbizarre"]])
+# [['und', '##es', '##ira', '##ble'], ['superb', '##iza', '##rre']]
+
+model = TokenizerModel.from_pretrained(model_name)
+model = model.to_flota()
+flota_tokenizer = model.to_tokenizer()
+print([flota_tokenizer.encode(x, add_special_tokens=False).tokens for x in ["undesirable", "superbizarre"]])
+# [['un', 'desirable'], ['super', 'bizarre']]
+
+```
+
+The paper repeatedly takes the longest matching substring, and stops after `k` tokens. `skeletoken` instead creates a Unigram model in which every token has the same score, so a word is split into as few tokens as possible. There is no `k`: words are always tokenized completely. The resulting tokens can therefore differ from those in the paper.
+
+By default, `to_flota` removes the distinction between tokens at the start of a word and tokens inside a word. If both versions of a token exist, only the one for the start of a word is kept, so the vocabulary can become smaller. If you use the tokenizer with an existing model, [reshape the embeddings](./docs/3_editing_models.md). Pass `with_prefix=True` to keep the distinction and the full vocabulary.
+
+For byte-level tokenizers, such as `gpt2`, `with_prefix` has no effect: the distinction and the full vocabulary are always kept.
+
 ### Setting a prompt
 
 Some models expect a prompt (a prefix) such as `"search query: "` before every input. `skeletoken` can add directly to your tokenizer, so it's applied automatically by the post-processor. This means no keeping track of prompts in code. If the post-processor already inserts a BOS token (e.g. `[CLS]`), the prompt is inserted right after it. Set `prompt` to `None` to remove it again.
