@@ -36,3 +36,26 @@ def small_bert_checkpoint_dir(tmp_path_factory: pytest.TempPathFactory) -> str:
     model.save_pretrained(checkpoint_dir)
     fast_tokenizer.save_pretrained(checkpoint_dir)
     return str(checkpoint_dir)
+
+
+@pytest.fixture(scope="session")
+def bert_class_checkpoint_dir(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """Build a small offline BERT checkpoint that uses the BERT tokenizer class."""
+    torch = pytest.importorskip("torch")
+    from transformers import AutoTokenizer, BertConfig, BertModel
+
+    tokenizer = AutoTokenizer.from_pretrained("tests/data/bert-base-uncased")
+    config = BertConfig(
+        vocab_size=len(tokenizer),
+        hidden_size=8,
+        num_hidden_layers=1,
+        num_attention_heads=1,
+        intermediate_size=8,
+        max_position_embeddings=32,
+        pad_token_id=0,
+    )
+    torch.manual_seed(0)
+    checkpoint_dir = tmp_path_factory.mktemp("tiny_bert_class_checkpoint")
+    BertModel(config).save_pretrained(checkpoint_dir)
+    tokenizer.save_pretrained(checkpoint_dir)
+    return str(checkpoint_dir)

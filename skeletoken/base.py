@@ -53,10 +53,12 @@ from skeletoken.pre_tokenizers import (
     remove_pretokenizer_of_type,
 )
 from skeletoken.transformers_compat import (
+    compare_to_saved_tokenizer,
     convert_model_to_transformers_tokenizer,
     convert_transformers_tokenizer_to_model,
     load_transformers_model,
     rename_tokens_in_config,
+    warn_if_saved_tokenizer_differs,
 )
 from skeletoken.truncation import Truncation
 from skeletoken.vocabulary import tokens_ordered_by_id
@@ -82,6 +84,7 @@ class TokenizerModel(BaseModel):
     model: ModelDiscriminator
     _original_tokenizer: TokenizerModel = PrivateAttr(init=False)
     _content_history: dict[str, str] = PrivateAttr(default_factory=dict)
+    _original_class: type[PreTrainedTokenizerFast] | None = PrivateAttr(default=None)
     _transformers_config: dict[str, Any] = PrivateAttr(default_factory=dict)
     _preprocessor: Preprocessor | None = None
     _tokenizer: Tokenizer | None = None
@@ -921,10 +924,21 @@ class TokenizerModel(BaseModel):
         return convert_model_to_transformers_tokenizer(self, tokenizer_class)
 
     def save_pretrained(
-        self, path: PathLike, tokenizer_class: type[PreTrainedTokenizerFast] | None = None
+        self, path: PathLike, tokenizer_class: type[PreTrainedTokenizerFast] | None = None, verify: bool = True
     ) -> tuple[str, ...]:
-        """Save the tokenizer model to a directory in the transformers format."""
-        return self.to_transformers(tokenizer_class).save_pretrained(str(path))
+        """Save the tokenizer model to a directory in the transformers format.
+
+        If `verify` is True, a warning is logged if `AutoTokenizer` loads the saved tokenizer differently.
+        """
+        files = self.to_transformers(tokenizer_class).save_pretrained(str(path))
+        if verify:
+            warn_if_saved_tokenizer_differs(self, path)
+        return files
+
+    def verify_pretrained(self, path: PathLike) -> list[str]:
+        """Return the components that differ when `AutoTokenizer` loads the tokenizer saved in a directory."""
+        _, differences = compare_to_saved_tokenizer(self, path)
+        return differences
 
     @property
     def model_delta(self) -> ModelDelta:

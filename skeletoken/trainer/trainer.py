@@ -79,5 +79,6 @@ def train_tokenizer(model: TokenizerModel, data: Iterator[str], vocab_size: int)
 
     tokenizer.train_from_iterator(data, trainer)
     trained = type(model).from_tokenizer(tokenizer)
+    trained._original_class = model._original_class
     trained._transformers_config = copy.deepcopy(model._transformers_config)
     return trained
