@@ -146,6 +146,35 @@ def test_removed_special_token_stays_removed(repo: str, tmp_path: Path) -> None:
     assert AutoTokenizer.from_pretrained(tmp_path).get_vocab() == model.vocabulary
 
 
+@pytest.mark.parametrize("edit", ["remove", "rename"])
+@pytest.mark.parametrize(
+    ("repo", "token"),
+    [
+        ("google-t5/t5-small", "<extra_id_0>"),
+        ("facebook/nllb-200-distilled-600M", "ace_Arab"),
+        ("openai/whisper-tiny", "<|en|>"),
+        ("lightonai/LightOnOCR-1B-1025", "<|im_start|>"),
+        ("lightonai/LightOnOCR-1B-1025", "<|image_pad|>"),
+    ],
+)
+def test_edited_extra_token_is_not_added_back(repo: str, token: str, edit: str, tmp_path: Path) -> None:
+    """A removed or renamed extra special token stays that way, and the original class is kept."""
+    original = AutoTokenizer.from_pretrained(repo)
+    assert isinstance(original, PreTrainedTokenizerFast)
+    model = TokenizerModel.from_transformers_tokenizer(original)
+    if edit == "remove":
+        model = model.remove_token_from_vocabulary(token)
+    else:
+        model = model.replace_token_in_vocabulary(token, "<new>", preprocess_token=False)
+    converted = model.to_transformers()
+
+    assert type(converted) is type(original)
+    assert converted.get_vocab() == model.vocabulary
+
+    converted.save_pretrained(tmp_path)
+    assert AutoTokenizer.from_pretrained(tmp_path).get_vocab() == model.vocabulary
+
+
 @pytest.mark.parametrize(
     ("repo", "names"),
     [
