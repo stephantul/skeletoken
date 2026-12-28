@@ -52,6 +52,13 @@ def _token_content(token: Any) -> Any:
     return token.content if isinstance(token, AddedToken) else token
 
 
+# The name of the generic class in every version of transformers.
+_GENERIC_CLASS_NAME = "PreTrainedTokenizerFast"
+
+_STANDARD_TOKEN_NAMES = frozenset(
+    {"bos_token", "eos_token", "unk_token", "sep_token", "pad_token", "cls_token", "mask_token"}
+)
+
 _POST_PROCESSOR_FLAGS = ("add_bos_token", "add_eos_token")
 
 _RESOLVED_ATTRIBUTE_DEFAULTS: dict[str, Any] = {
@@ -150,6 +157,20 @@ def _component_state(component: Any) -> Any:
     return None if component is None else component.__getstate__()
 
 
+def _pipeline_differences(tokenizer: Tokenizer, other: Tokenizer) -> list[str]:
+    """Return the names of the components that differ between two tokenizers."""
+    differences = [
+        name
+        for name in ("normalizer", "pre_tokenizer", "decoder")
+        if _component_state(getattr(tokenizer, name)) != _component_state(getattr(other, name))
+    ]
+    if _post_processor_state(tokenizer) != _post_processor_state(other):
+        differences.append("post_processor")
+    state, other_state = json.loads(tokenizer.to_str()), json.loads(other.to_str())
+    differences.extend(name for name in ("model", "added_tokens") if state[name] != other_state[name])
+    return differences
+
+
 def _restore_pipeline(tok: PreTrainedTokenizerFast, tokenizer: Tokenizer) -> None:
     """Reset the pipeline components that the transformers class changed."""
     backend = tok.backend_tokenizer
@@ -161,13 +182,31 @@ def _restore_pipeline(tok: PreTrainedTokenizerFast, tokenizer: Tokenizer) -> Non
         backend.post_processor = tokenizer.post_processor
 
 
+def _to_portable_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Convert a saved tokenizer config to one that transformers 4.x and 5.x can load as the generic class."""
+    config = {**config, "tokenizer_class": _GENERIC_CLASS_NAME}
+    if isinstance(config.get("extra_special_tokens"), list):
+        config["additional_special_tokens"] = config.pop("extra_special_tokens")
+    named_tokens = {
+        name: token
+        for name, token in config.items()
+        if name.endswith("_token") and name not in _STANDARD_TOKEN_NAMES and isinstance(token, str)
+    }
+    if not config.get("extra_special_tokens"):
+        # Some 5.x versions drop the list if the dict is also present, even if it is empty.
+        if config.get("additional_special_tokens"):
+            config.pop("extra_special_tokens", None)
+        elif named_tokens:
+            config["extra_special_tokens"] = named_tokens
+    return config
+
+
 def _save_pretrained_as_generic(
     tok: PreTrainedTokenizerFast, save_directory: PathLike, file_names: tuple[str, ...], *args: Any, **kwargs: Any
 ) -> tuple[str, ...]:
-    """Write the generic class name to the saved config, then save the tokenizer files."""
+    """Make the saved config load as the generic class, then save the tokenizer files."""
     config_path = Path(file_names[0])
-    config = json.loads(config_path.read_text(encoding="utf-8"))
-    config["tokenizer_class"] = PreTrainedTokenizerFast.__name__
+    config = _to_portable_config(json.loads(config_path.read_text(encoding="utf-8")))
     config_path.write_text(
         json.dumps(config, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
@@ -188,7 +227,7 @@ def _added_special_tokens(tok: PreTrainedTokenizerFast, tokenizer: Tokenizer) ->
 def _construct_original_class(
     original_class: type[PreTrainedTokenizerFast], kwargs: dict[str, Any], flag_kwargs: dict[str, Any]
 ) -> PreTrainedTokenizerFast:
-    """Construct the original class around the tokenizer, saving as the generic class."""
+    """Construct the original class around the tokenizer, or the generic class if that fails."""
     tokenizer = kwargs["tokenizer_object"]
     try:
         tok = _construct_with_post_processor_flags(original_class, kwargs, flag_kwargs)
@@ -202,7 +241,6 @@ def _construct_original_class(
         )
         return _construct_with_post_processor_flags(PreTrainedTokenizerFast, kwargs, flag_kwargs)
     _restore_pipeline(tok, tokenizer)
-    tok._save_pretrained = functools.partial(_save_pretrained_as_generic, tok)  # type: ignore[method-assign]
     return tok
 
 
@@ -291,6 +329,27 @@ def convert_transformers_tokenizer_to_model(  # noqa: C901  # Just complicated.
     return model
 
 
+def compare_to_saved_tokenizer(model: TokenizerModel, path: PathLike) -> tuple[str, list[str]]:
+    """Load a saved tokenizer with AutoTokenizer, and return its class name and the components that differ."""
+    loaded: PreTrainedTokenizerFast = AutoTokenizer.from_pretrained(str(path))  # type: ignore[assignment]
+    expected = model.to_transformers(PreTrainedTokenizerFast)
+    return type(loaded).__name__, _pipeline_differences(expected.backend_tokenizer, loaded.backend_tokenizer)
+
+
+def warn_if_saved_tokenizer_differs(model: TokenizerModel, path: PathLike) -> None:
+    """Log a warning if AutoTokenizer loads a saved tokenizer differently, or cannot load it."""
+    try:
+        class_name, differences = compare_to_saved_tokenizer(model, path)
+    except Exception as e:
+        logger.warning(f"AutoTokenizer could not load the tokenizer saved to '{path}': {e}")
+        return
+    if differences:
+        logger.warning(
+            f"AutoTokenizer loads the tokenizer saved to '{path}' as {class_name}, which changes: "
+            f"{', '.join(differences)}. Load it with `PreTrainedTokenizerFast.from_pretrained` to keep it as saved."
+        )
+
+
 def load_transformers_model(cls: type[TokenizerModel], path: PathLike) -> TokenizerModel:  # pragma: nocover
     """Load a HuggingFace tokenizer from a local path or a model repo."""
     # transformers>=5's AutoTokenizer.from_pretrained stub returns TokenizersBackend |
@@ -336,6 +395,8 @@ def convert_model_to_transformers_tokenizer(
         tok = _construct_original_class(original_class, kwargs, flag_kwargs)
     else:
         tok = _construct_with_post_processor_flags(tokenizer_class or PreTrainedTokenizerFast, kwargs, flag_kwargs)
+    if tokenizer_class in (None, PreTrainedTokenizerFast):
+        tok._save_pretrained = functools.partial(_save_pretrained_as_generic, tok)  # type: ignore[method-assign]
     if model.truncation is not None:
         tok.model_max_length = model.truncation.max_length
     tok.pad_token = pad_token

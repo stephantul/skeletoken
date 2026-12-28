@@ -1,12 +1,16 @@
+from pathlib import Path
+
 import pytest
 
 pytest.importorskip("sentence_transformers")
 torch = pytest.importorskip("torch")
 
 from sentence_transformers import SentenceTransformer  # noqa: E402
+from transformers import PreTrainedTokenizerFast  # noqa: E402
 
 from skeletoken import TokenizerModel  # noqa: E402
 from skeletoken.external.sentence_transformers import reshape_embeddings  # noqa: E402
+from skeletoken.pre_tokenizers import DigitsPreTokenizer  # noqa: E402
 
 _TOKENIZER_PATH = "tests/data/bert-base-cased"
 
@@ -174,3 +178,22 @@ def test_reshape_embeddings_batch_added_special_tokens_get_rows(small_bert_check
     for token in new_tokens:
         new_id = added.vocabulary[token]
         assert reshaped.tokenizer(token)["input_ids"] == [cls_id, new_id, sep_id]
+
+
+def test_edited_tokenizer_survives_model_save(bert_class_checkpoint_dir: str, tmp_path: Path) -> None:
+    """An edited tokenizer keeps its class in memory, and its edit when the model is saved and reloaded."""
+    model = SentenceTransformer(bert_class_checkpoint_dir, local_files_only=True)
+    tokenizer_class = type(model.tokenizer)
+    assert tokenizer_class is not PreTrainedTokenizerFast
+    edited = TokenizerModel.from_transformers_tokenizer(model.tokenizer)
+    edited = edited.add_pre_tokenizer(DigitsPreTokenizer(individual_digits=True))
+    expected = edited.to_transformers()("in 2024")["input_ids"]
+    assert model.tokenizer("in 2024")["input_ids"] != expected
+
+    reshaped = reshape_embeddings(model, edited)
+    assert type(reshaped.tokenizer) is tokenizer_class
+    assert reshaped.tokenizer("in 2024")["input_ids"] == expected
+
+    reshaped.save_pretrained(str(tmp_path))
+    reloaded = SentenceTransformer(str(tmp_path), local_files_only=True)
+    assert reloaded.tokenizer("in 2024")["input_ids"] == expected
