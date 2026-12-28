@@ -59,6 +59,10 @@ _STANDARD_TOKEN_NAMES = frozenset(
     {"bos_token", "eos_token", "unk_token", "sep_token", "pad_token", "cls_token", "mask_token"}
 )
 
+_TOKEN_COLLECTION_KEYS = frozenset(
+    {"additional_special_tokens", "extra_special_tokens", "model_specific_special_tokens"}
+)
+
 _POST_PROCESSOR_FLAGS = ("add_bos_token", "add_eos_token")
 
 _RESOLVED_ATTRIBUTE_DEFAULTS: dict[str, Any] = {
@@ -89,9 +93,9 @@ def extract_transformers_config(hf_tokenizer: PreTrainedTokenizerFast) -> dict[s
     for key, value in config.items():
         if key.endswith("_token"):
             config[key] = _token_content(value)
-        elif key == "extra_special_tokens" and isinstance(value, dict):
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, dict):
             config[key] = {name: _token_content(token) for name, token in value.items()}
-        elif key == "extra_special_tokens":
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, list | tuple):
             config[key] = [_token_content(token) for token in value]
     return copy.deepcopy(config)
 
@@ -103,13 +107,21 @@ def _drop_missing_tokens(config: dict[str, Any], vocabulary: dict[str, int]) -> 
         if key.endswith("_token") and isinstance(value, str):
             if value in vocabulary:
                 result[key] = value
-        elif key == "extra_special_tokens" and isinstance(value, dict):
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, dict):
             result[key] = {name: token for name, token in value.items() if token in vocabulary}
-        elif key == "extra_special_tokens" and isinstance(value, list):
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, list):
             result[key] = [token for token in value if token in vocabulary]
         else:
             result[key] = value
     return result
+
+
+def _sync_extra_ids(config: dict[str, Any]) -> dict[str, Any]:
+    """Set `extra_ids`, if present, to the number of `<extra_id_*>` tokens in the config."""
+    tokens = config.get("additional_special_tokens")
+    if not config.get("extra_ids") or not isinstance(tokens, list):
+        return config
+    return {**config, "extra_ids": sum("<extra_id_" in token for token in tokens)}
 
 
 def rename_tokens_in_config(config: dict[str, Any], renames: dict[str, str]) -> dict[str, Any]:
@@ -118,9 +130,9 @@ def rename_tokens_in_config(config: dict[str, Any], renames: dict[str, str]) -> 
     for key, value in config.items():
         if key.endswith("_token") and isinstance(value, str):
             result[key] = renames.get(value, value)
-        elif key == "extra_special_tokens" and isinstance(value, dict):
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, dict):
             result[key] = {name: renames.get(token, token) for name, token in value.items()}
-        elif key == "extra_special_tokens" and isinstance(value, list):
+        elif key in _TOKEN_COLLECTION_KEYS and isinstance(value, list):
             result[key] = [renames.get(token, token) for token in value]
         else:
             result[key] = value
@@ -380,7 +392,7 @@ def convert_model_to_transformers_tokenizer(
     truncation_kwargs = (
         {} if model.truncation is None else {"truncation_side": model.truncation.direction.value.lower()}
     )
-    config_kwargs = _drop_missing_tokens(model._transformers_config, model.vocabulary)
+    config_kwargs = _sync_extra_ids(_drop_missing_tokens(model._transformers_config, model.vocabulary))
     flag_kwargs = {name: config_kwargs.pop(name) for name in _POST_PROCESSOR_FLAGS if name in config_kwargs}
     kwargs = {
         **config_kwargs,

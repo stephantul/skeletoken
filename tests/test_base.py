@@ -56,7 +56,12 @@ from skeletoken.pre_tokenizers import (
     WhitespaceSplitPreTokenizer,
     to_tokenizers_pretokenizer,
 )
-from skeletoken.transformers_compat import _post_processor_state, _to_portable_config
+from skeletoken.transformers_compat import (
+    _drop_missing_tokens,
+    _post_processor_state,
+    _to_portable_config,
+    extract_transformers_config,
+)
 from skeletoken.truncation import Truncation, TruncationDirection, TruncationStrategy
 from skeletoken.vocabulary import Vocabulary
 from tests.conftest import assert_bpe_merges_consistent, assert_vocabulary_consistent, call_tokenizer
@@ -1266,6 +1271,27 @@ def test_to_transformers_filters_extra_special_tokens(
     model = TokenizerModel.from_transformers_tokenizer(hf_tokenizer)
     model = model.remove_token_from_vocabulary("[MASK]")
     assert model.to_transformers().init_kwargs["extra_special_tokens"] == expected
+
+
+@pytest.mark.parametrize("key", ["additional_special_tokens", "model_specific_special_tokens"])
+def test_to_transformers_updates_version_specific_token_keys(small_tokenizer: Tokenizer, key: str) -> None:
+    """Edited tokens are not added back through the token keys of a specific transformers version."""
+    tokens = ["[CLS]", "[MASK]"]
+    value = tokens if key == "additional_special_tokens" else {"image_token": "[CLS]", "audio_token": "[MASK]"}
+    model = TokenizerModel.from_transformers_tokenizer(PreTrainedTokenizerFast(tokenizer_object=small_tokenizer))
+    model._transformers_config[key] = value
+    model = model.replace_token_in_vocabulary("[CLS]", "<cls>", preprocess_token=False)
+    model = model.remove_token_from_vocabulary("[MASK]")
+    expected = ["<cls>"] if key == "additional_special_tokens" else {"image_token": "<cls>"}
+    assert _drop_missing_tokens(model._transformers_config, model.vocabulary)[key] == expected
+    assert model.to_transformers().get_vocab() == model.vocabulary
+
+
+def test_extract_transformers_config_without_extra_special_tokens(small_tokenizer: Tokenizer) -> None:
+    """The config of a tokenizer whose `extra_special_tokens` is None can be extracted."""
+    hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer)
+    hf_tokenizer.init_kwargs["extra_special_tokens"] = None
+    assert extract_transformers_config(hf_tokenizer)["extra_special_tokens"] is None
 
 
 def test_to_transformers_keeps_consistent_post_processor_flags(small_tokenizer: Tokenizer) -> None:
