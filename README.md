@@ -191,11 +191,13 @@ print([flota_tokenizer.encode(x, add_special_tokens=False).tokens for x in ["und
 
 ```
 
-The paper repeatedly takes the longest matching substring, and stops after `k` tokens. `skeletoken` instead creates a Unigram model in which every token has the same score, so a word is split into as few tokens as possible. There is no `k`: words are always tokenized completely. The resulting tokens can therefore differ from those in the paper.
+The paper repeatedly takes the longest matching substring, and stops after `k` tokens. `skeletoken` instead creates a Unigram model that splits a word into as few tokens as possible. If there are multiple ways to do this, it prefers the one with the longest tokens, by giving each token a small bonus based on its squared length. There is no `k`: words are always tokenized completely. The resulting tokens can therefore differ from those in the paper.
 
 By default, `to_flota` removes the distinction between tokens at the start of a word and tokens inside a word. If both versions of a token exist, only the one for the start of a word is kept, so the vocabulary can become smaller. If you use the tokenizer with an existing model, [reshape the embeddings](./docs/3_editing_models.md). Pass `with_prefix=True` to keep the distinction and the full vocabulary.
 
 For byte-level tokenizers, such as `gpt2`, `with_prefix` has no effect: the distinction and the full vocabulary are always kept.
+
+FLOTA works best for compounds (`fox|hole`) and words with prefixes (`un|desirable`). It is usually worse than the original tokenizer at separating the stem and suffix of inflected words: `punishing` becomes `pun|ishing` instead of `punish|ing`. We tested this on the English and Hungarian words of the [SIGMORPHON 2022 segmentation data](https://github.com/sigmorphon/2022SegmentationST).
 
 ### Setting a prompt
 

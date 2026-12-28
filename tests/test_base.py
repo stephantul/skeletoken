@@ -20,7 +20,7 @@ from skeletoken.addedtoken import AddedTokens
 from skeletoken.base import TokenizerModel
 from skeletoken.common import PrependScheme
 from skeletoken.merges import Merges
-from skeletoken.models import BPE, ModelType, WordPiece
+from skeletoken.models import BPE, ModelType, WordPiece, squared_length_scores
 from skeletoken.normalizers import (
     ByteLevelNormalizer,
     LowercaseNormalizer,
@@ -2246,6 +2246,7 @@ def test_to_flota(small_tokenizer: Tokenizer) -> None:
     flota = model.to_flota()
 
     assert flota.model.type == ModelType.UNIGRAM
+    assert dict(flota.model.vocab.root) == squared_length_scores(flota.sorted_vocabulary)
     assert flota.initial_subword_prefix is None
     # The original model is untouched.
     assert model.model.type != ModelType.UNIGRAM

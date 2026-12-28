@@ -17,6 +17,7 @@ from skeletoken.models import (
     empty_model,
     get_continuing_subword_prefix_token,
     set_continuing_subword_prefix_token,
+    squared_length_scores,
 )
 from skeletoken.vocabulary import UnigramVocabulary, Vocabulary
 from tests.conftest import call_tokenizer
@@ -154,6 +155,30 @@ def test_flota(model: Model) -> None:
     tokenizer_model = TokenizerModel(model=flota)
     tokenizer = tokenizer_model.to_tokenizer()
     assert tokenizer.encode("a b c d e").tokens == ["a", " ", "b", " ", "c", " ", "d", " ", "e"]
+
+
+def test_squared_length_scores() -> None:
+    """Scores increase with the squared token length, up to a maximum length."""
+    scores = squared_length_scores(["a", "abc", "a" * 50, "a" * 100])
+    assert scores["a"] == pytest.approx(-0.9999)
+    assert scores["abc"] == pytest.approx(-0.9991)
+    assert scores["a" * 50] == scores["a" * 100] == pytest.approx(-0.75)
+
+
+@pytest.mark.parametrize(
+    ("tokens", "word", "expected"),
+    [
+        (["sta", "bil", "stab", "il", "izing"], "stabilizing", ["stab", "il", "izing"]),
+        (["abcd", "efgh", "abcdef", "g", "h"], "abcdefgh", ["abcd", "efgh"]),
+    ],
+)
+def test_squared_length_scores_segmentation(tokens: list[str], word: str, expected: list[str]) -> None:
+    """Fewer tokens win, and ties go to the segmentation with the longest token."""
+    vocabulary = Vocabulary({token: index for index, token in enumerate(["[UNK]", *tokens])})
+    model = convert_to_unigram(
+        WordLevel(vocab=vocabulary, unk_token="[UNK]"), squared_length_scores(vocabulary.sorted_vocabulary)
+    )
+    assert TokenizerModel(model=model).to_tokenizer().encode(word).tokens == expected
 
 
 def test_flota_byte_fallback_passthrough() -> None:

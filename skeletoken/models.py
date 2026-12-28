@@ -12,6 +12,9 @@ from skeletoken.vocabulary import UnigramVocabulary, Vocabulary, tokens_ordered_
 
 logger = logging.getLogger(__name__)
 
+_LENGTH_BONUS = 1e-4
+_MAX_BONUS_LENGTH = 50
+
 
 class ModelType(str, Enum):
     WORDPIECE = "WordPiece"
@@ -236,6 +239,11 @@ def convert_to_greedy(model: Model) -> WordPiece:
                 continuing_subword_prefix="",
                 max_input_chars_per_word=100,
             )
+
+
+def squared_length_scores(tokens: Sequence[str]) -> dict[str, float]:
+    """Score tokens so that a Unigram model prefers fewer tokens first, and longer tokens second."""
+    return {token: -1 + _LENGTH_BONUS * min(len(token), _MAX_BONUS_LENGTH) ** 2 for token in tokens}
 
 
 def convert_to_unigram(model: Model, token_scores: dict[str, float]) -> Unigram:
