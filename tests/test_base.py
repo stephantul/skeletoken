@@ -59,6 +59,7 @@ from skeletoken.pre_tokenizers import (
 from skeletoken.transformers_compat import (
     _drop_missing_tokens,
     _post_processor_state,
+    _sync_extra_ids,
     _to_portable_config,
     extract_transformers_config,
 )
@@ -1292,6 +1293,22 @@ def test_extract_transformers_config_without_extra_special_tokens(small_tokenize
     hf_tokenizer = PreTrainedTokenizerFast(tokenizer_object=small_tokenizer)
     hf_tokenizer.init_kwargs["extra_special_tokens"] = None
     assert extract_transformers_config(hf_tokenizer)["extra_special_tokens"] is None
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"extra_ids": 2, "additional_special_tokens": ["<extra_id_0>", "<extra_id_1>", "<a>"]}, 2),
+        ({"extra_ids": 2, "additional_special_tokens": ["<extra_id_1>", "<a>"]}, 1),
+        ({"extra_ids": 2, "additional_special_tokens": []}, 0),
+        ({"extra_ids": 0, "additional_special_tokens": ["<extra_id_0>"]}, 0),
+        ({"extra_ids": 2}, 2),
+        ({"additional_special_tokens": ["<extra_id_0>"]}, None),
+    ],
+)
+def test_sync_extra_ids(config: dict[str, Any], expected: int | None) -> None:
+    """`extra_ids` follows the number of `<extra_id_*>` tokens, and is not added if it was not there."""
+    assert _sync_extra_ids(config).get("extra_ids") == expected
 
 
 def test_to_transformers_keeps_consistent_post_processor_flags(small_tokenizer: Tokenizer) -> None:
