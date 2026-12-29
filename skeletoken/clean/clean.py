@@ -89,6 +89,16 @@ def clean_vocabulary(
         for dt in decoded_sequences
     ]
 
+    old_prefix = old_preprocessor.initial_subword_prefix
+    if old_prefix is not None and new_preprocessor.initial_subword_prefix is None:
+        for i, dt in enumerate(decoded_sequences):
+            if not dt.had_initial_subword_prefix or dt.original in added_token_dict:
+                continue
+            if "�" in dt.decoded:
+                processed_results[i] = dt.original.removeprefix(old_prefix)
+            elif not dt.decoded and not keep:
+                processed_results[i] = None
+
     # Unchanged tokens (processed == original) get deduplication priority.
     seen: dict[str, int] = {
         r: i

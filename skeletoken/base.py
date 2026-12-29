@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -12,7 +13,7 @@ from transformers import PreTrainedTokenizerFast
 from skeletoken.addedtoken import AddedTokens
 from skeletoken.cache_utils import resets_preprocessor_cache, resets_tokenizer_cache
 from skeletoken.clean import clean_vocabulary, find_unpreprocessable_tokens
-from skeletoken.common import PathLike, PrependScheme
+from skeletoken.common import Behavior, PathLike, PrependScheme, StringPattern
 from skeletoken.decoders import DecoderDiscriminator
 from skeletoken.models import (
     MODELS_THAT_NEED_UNK,
@@ -48,6 +49,7 @@ from skeletoken.pre_tokenizers import (
     MetaspacePreTokenizer,
     PreTokenizerDiscriminator,
     PreTokenizerSequence,
+    SplitPreTokenizer,
     get_add_prefix_space,
     get_metaspace,
     get_pretokenizer_of_type,
@@ -71,6 +73,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_BYTE_LEVEL_SPACE = "Ġ"
+
 
 class TokenizerModel(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -90,6 +94,15 @@ class TokenizerModel(BaseModel):
     _transformers_config: dict[str, Any] = PrivateAttr(default_factory=dict)
     _preprocessor: Preprocessor | None = None
     _tokenizer: Tokenizer | None = None
+
+    if not TYPE_CHECKING:
+
+        def __setattr__(self, name: str, value: Any) -> None:
+            """Set an attribute, and reset the caches if it is a field."""
+            super().__setattr__(name, value)
+            if name in type(self).model_fields:
+                self._preprocessor = None
+                self._tokenizer = None
 
     def deep_copy(self) -> TokenizerModel:
         """Return a deep copy of this TokenizerModel."""
@@ -218,6 +231,7 @@ class TokenizerModel(BaseModel):
 
         return self.add_addedtokens(new_tokens, is_special=True)
 
+    @resets_tokenizer_cache
     def _turn_into_addedtoken(
         self,
         token: str,
@@ -310,6 +324,7 @@ class TokenizerModel(BaseModel):
 
         return new_token
 
+    @resets_tokenizer_cache
     def _add_token_to_vocabulary(self, token: str, is_added_token: bool = False) -> None:
         """Add a token to the vocabulary."""
         self.model.add_token(token, is_added_token=is_added_token)
@@ -361,13 +376,14 @@ class TokenizerModel(BaseModel):
         """Track that `old_token` became `new_token`, chaining through any prior rename."""
         self._content_history[new_token] = self._content_history.pop(old_token, old_token)
 
+    @resets_tokenizer_cache
     def _replace_token_in_vocabulary(self, old_token: str, new_token: str, is_added_token: bool = False) -> None:
         """Replace a token with another one. It keeps the old index in the vocabulary."""
         self.model.replace_token(old_token, new_token, is_added_token=is_added_token)
         self._record_rename(old_token, new_token)
         self._transformers_config = rename_tokens_in_config(self._transformers_config, {old_token: new_token})
         self.added_tokens.maybe_replace_token(old_token, new_token)
-        if self.post_processor is not None:
+        if self.post_processor is not None and old_token != new_token:
             self.post_processor = maybe_replace_token_in_post_processor(
                 old_token, new_token, self.model.vocab[new_token], self.post_processor
             )
@@ -376,6 +392,7 @@ class TokenizerModel(BaseModel):
         if self.unk_token == old_token:
             self.unk_token = new_token
 
+    @resets_tokenizer_cache
     def _remap_added_token_ids(self) -> None:
         """Remap the IDs of added tokens to match the vocabulary."""
         vocabulary = self.model.vocab.vocabulary
@@ -414,6 +431,7 @@ class TokenizerModel(BaseModel):
 
         return model._remove_tokens_from_vocabulary(tokens)
 
+    @resets_tokenizer_cache
     def _remove_tokens_from_vocabulary(self, tokens: Sequence[str]) -> TokenizerModel:
         """In-place version of `remove_tokens_from_vocabulary`."""
         if self.post_processor is not None:
@@ -520,6 +538,7 @@ class TokenizerModel(BaseModel):
         tokens_to_remove = find_unpreprocessable_tokens(sorted_vocab, model.added_tokens.root, model.preprocessor)
         return model._remove_tokens_from_vocabulary(tokens_to_remove)
 
+    @resets_tokenizer_cache
     def _consolidate(
         self, keep: bool, old_preprocessor: Preprocessor, new_preprocessor: Preprocessor
     ) -> TokenizerModel:
@@ -543,7 +562,7 @@ class TokenizerModel(BaseModel):
             renames[old_token] = token
             self._record_rename(old_token, token)
             self.added_tokens.maybe_replace_token(old_token, token)
-            if self.post_processor is not None:
+            if self.post_processor is not None and old_token != token:
                 self.post_processor = maybe_replace_token_in_post_processor(
                     old_token, token, self.model.vocab[old_token], self.post_processor
                 )
@@ -600,6 +619,7 @@ class TokenizerModel(BaseModel):
             return self
         return self.add_addedtokens(missing, is_special=True)
 
+    @resets_tokenizer_cache
     def _add_post_processor_inplace(self, post_processor: PostProcessorDiscriminator) -> None:
         """Add a post-processor to the tokenizer model in place."""
         if self.post_processor is None:
@@ -783,7 +803,7 @@ class TokenizerModel(BaseModel):
         # Initial subword prefixes are not handled by the model, but added
         # by pretokenizers
         if self.transforms_into_bytes:
-            return "Ġ" if self.adds_prefix_space else None
+            return _BYTE_LEVEL_SPACE if self.adds_prefix_space else None
         if self.pre_tokenizer is None:
             return None
         return get_metaspace(self.pre_tokenizer)
@@ -855,7 +875,7 @@ class TokenizerModel(BaseModel):
 
         # If old_unk_token did not exist or wasn't in vocab, don't do anything.
         if old_unk_token is not None:
-            if self.post_processor is not None:
+            if self.post_processor is not None and old_unk_token != token:
                 self.post_processor = maybe_replace_token_in_post_processor(
                     old_unk_token, token, self.vocabulary[token], self.post_processor
                 )
@@ -1002,7 +1022,7 @@ class TokenizerModel(BaseModel):
         return get_add_prefix_space(self.pre_tokenizer)
 
     @adds_prefix_space.setter
-    @resets_tokenizer_cache
+    @resets_preprocessor_cache
     def adds_prefix_space(self, value: bool) -> None:
         """Set the prefix space."""
         if self.pre_tokenizer is None:
@@ -1035,7 +1055,8 @@ class TokenizerModel(BaseModel):
         model = self.deep_copy()
 
         if model.transforms_into_bytes:
-            model.adds_prefix_space = True
+            if model.adds_prefix_space is not None:
+                model.adds_prefix_space = True
             return model
         model.initial_subword_prefix = " "
         if model.continuing_subword_prefix:
@@ -1043,24 +1064,42 @@ class TokenizerModel(BaseModel):
 
         return model
 
+    def _remove_byte_level_spaces(self) -> None:
+        """Remove byte-level spaces from the pre-tokenized input and the vocabulary, in place."""
+        old_preprocessor = copy(self.preprocessor)
+        old_preprocessor.initial_subword_prefix = _BYTE_LEVEL_SPACE
+        if self.adds_prefix_space:
+            self.adds_prefix_space = False
+        self._add_pretokenizer_inplace(
+            SplitPreTokenizer(pattern=StringPattern(String=_BYTE_LEVEL_SPACE), behavior=Behavior.REMOVED, invert=False),
+            prefix=False,
+        )
+        self._consolidate(keep=False, old_preprocessor=old_preprocessor, new_preprocessor=self.preprocessor)
+
     def to_flota(self, with_prefix: bool = False) -> TokenizerModel:
         """Convert to a Unigram model that uses as few tokens as possible, and prefers longer tokens in a tie."""
         model = self.to_normal_form()
+        model.model = convert_to_unigram(model.model, {})
         # This is necessary because FLOTA
         # requires start of word tokens to be preferred
         # over continuing tokens.
         if not with_prefix:
-            if not model.transforms_into_bytes:
-                prefix = model.initial_subword_prefix or ""
-                vocab = model.vocabulary
-                duplicates = [
-                    token[len(prefix) :]
-                    for token in vocab
-                    if token.startswith(prefix) and len(token) > len(prefix) and token[len(prefix) :] in vocab
-                ]
-                if duplicates:
-                    model = model.remove_tokens_from_vocabulary(duplicates)
-            model.initial_subword_prefix = None
+            is_byte_level = model.transforms_into_bytes
+            prefix = _BYTE_LEVEL_SPACE if is_byte_level else model.initial_subword_prefix or ""
+            vocab = model.vocabulary
+            added_tokens = {token.content for token in model.added_tokens.root}
+            duplicates = [
+                token[len(prefix) :]
+                for token in vocab
+                if token.startswith(prefix) and len(token) > len(prefix) and token[len(prefix) :] in vocab
+            ]
+            duplicates = [token for token in duplicates if token not in added_tokens]
+            if duplicates:
+                model = model.remove_tokens_from_vocabulary(duplicates)
+            if is_byte_level:
+                model._remove_byte_level_spaces()
+            else:
+                model.initial_subword_prefix = None
 
         model.model = convert_to_unigram(model.model, squared_length_scores(model.sorted_vocabulary))
         return model

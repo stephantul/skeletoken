@@ -154,6 +154,29 @@ def test_get_eos_token_from_post_processor(post_processor: PostProcessor, result
     assert eos_token == result
 
 
+@pytest.mark.parametrize("post_processor_type", list(PostProcessorType))
+def test_maybe_replace_token_returns_same_post_processor_without_token(post_processor_type: PostProcessorType) -> None:
+    """A post-processor that does not hold the token is returned as is."""
+    post_processor = _get_default_postprocessor(post_processor_type)
+    assert maybe_replace_token_in_post_processor("missing", "new", 11, post_processor) is post_processor
+
+
+def test_maybe_replace_token_in_unused_special_token() -> None:
+    """A special token that the template does not use is also replaced, without modifying the original."""
+    post_processor = TemplatePostProcessor.from_tokens(("[A]", 0), ("[B]", 1))
+    post_processor.special_tokens["[C]"] = SpecialTokenInfo(id="[C]", ids=[2], tokens=["[C]"])
+    sequence = PostProcessorSequence(processors=[post_processor])
+
+    result = maybe_replace_token_in_post_processor("[C]", "[D]", 11, sequence)
+
+    assert isinstance(result, PostProcessorSequence)
+    template = result.processors[0]
+    assert isinstance(template, TemplatePostProcessor)
+    assert template.special_tokens["[C]"].tokens == ["[D]"]
+    assert template.special_tokens["[C]"].ids == [11]
+    assert post_processor.special_tokens["[C]"].tokens == ["[C]"]
+
+
 @pytest.mark.parametrize(
     "post_processor,old_token,new_token",
     [
