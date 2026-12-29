@@ -383,7 +383,7 @@ class TokenizerModel(BaseModel):
         self._record_rename(old_token, new_token)
         self._transformers_config = rename_tokens_in_config(self._transformers_config, {old_token: new_token})
         self.added_tokens.maybe_replace_token(old_token, new_token)
-        if self.post_processor is not None:
+        if self.post_processor is not None and old_token != new_token:
             self.post_processor = maybe_replace_token_in_post_processor(
                 old_token, new_token, self.model.vocab[new_token], self.post_processor
             )
@@ -562,7 +562,7 @@ class TokenizerModel(BaseModel):
             renames[old_token] = token
             self._record_rename(old_token, token)
             self.added_tokens.maybe_replace_token(old_token, token)
-            if self.post_processor is not None:
+            if self.post_processor is not None and old_token != token:
                 self.post_processor = maybe_replace_token_in_post_processor(
                     old_token, token, self.model.vocab[old_token], self.post_processor
                 )
@@ -875,7 +875,7 @@ class TokenizerModel(BaseModel):
 
         # If old_unk_token did not exist or wasn't in vocab, don't do anything.
         if old_unk_token is not None:
-            if self.post_processor is not None:
+            if self.post_processor is not None and old_unk_token != token:
                 self.post_processor = maybe_replace_token_in_post_processor(
                     old_unk_token, token, self.vocabulary[token], self.post_processor
                 )

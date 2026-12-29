@@ -391,6 +391,17 @@ def get_tokens_from_post_processor(post_processor: PostProcessor) -> set[str]:
         }
 
 
+def _contains_token(post_processor: PostProcessor, token: str) -> bool:
+    """Check whether a post-processor contains a token."""
+    if isinstance(post_processor, PostProcessorSequence):
+        return any(_contains_token(p, token) for p in post_processor.processors)
+    if isinstance(post_processor, RobertaPostProcessor | BertPostProcessor):
+        return token in (post_processor.cls[0], post_processor.sep[0])
+    if isinstance(post_processor, TemplatePostProcessor):
+        return any(token in info.tokens for info in post_processor.special_tokens.values())
+    return False
+
+
 def maybe_replace_token_in_post_processor(
     old_token: str, new_token: str, index: int, post_processor: PostProcessorDiscriminator
 ) -> PostProcessor:
@@ -413,6 +424,8 @@ def maybe_replace_token_in_post_processor(
         The post-processor with the token replaced, if it existed.
 
     """
+    if not _contains_token(post_processor, old_token):
+        return post_processor
     if isinstance(post_processor, PostProcessorSequence):
         return PostProcessorSequence(
             processors=[
@@ -420,9 +433,6 @@ def maybe_replace_token_in_post_processor(
             ]
         )
     post_processor = post_processor.model_copy(deep=True)
-    if isinstance(post_processor, ByteLevelPostProcessor):
-        # Has no tokens.
-        return post_processor
     if isinstance(post_processor, RobertaPostProcessor | BertPostProcessor):
         # cls and sep can be the same token.
         if old_token == post_processor.cls[0]:
