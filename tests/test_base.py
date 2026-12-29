@@ -11,6 +11,7 @@ from tokenizers import Tokenizer
 from tokenizers.decoders import Fuse
 from tokenizers.models import BPE as TokenizersBPE
 from tokenizers.normalizers import Lowercase, Prepend
+from tokenizers.pre_tokenizers import ByteLevel as TokenizersByteLevel
 from tokenizers.pre_tokenizers import Whitespace
 from tokenizers.processors import BertProcessing, TemplateProcessing
 from transformers import AutoTokenizer, PreTrainedTokenizerFast
@@ -20,7 +21,7 @@ from skeletoken.addedtoken import AddedTokens
 from skeletoken.base import TokenizerModel
 from skeletoken.common import PrependScheme
 from skeletoken.merges import Merges
-from skeletoken.models import BPE, ModelType, WordPiece, squared_length_scores
+from skeletoken.models import BPE, ModelType, WordPiece, empty_model, squared_length_scores
 from skeletoken.normalizers import (
     ByteLevelNormalizer,
     LowercaseNormalizer,
@@ -2295,6 +2296,137 @@ def test_to_normal_form_no_op_for_byte_transforming_model(small_tokenizer: Token
     assert normal is not model
 
     call_tokenizer(normal)
+
+
+def _byte_level_bpe_model() -> TokenizerModel:
+    """Create a byte-level BPE model with prefixed, bare, and partial UTF-8 tokens."""
+    alphabet = sorted(TokenizersByteLevel.alphabet())
+    vocab = {token: index for index, token in enumerate([*alphabet, "Ġa", "ab", "Ġab", "Ġb", "ĠÃ", "ĠĠ", "<s>"])}
+    merges = [("Ġ", "a"), ("a", "b"), ("Ġ", "ab"), ("Ġ", "b"), ("Ġ", "Ã"), ("Ġ", "Ġ")]
+    tokenizer = Tokenizer(TokenizersBPE(vocab=vocab, merges=merges))
+    tokenizer.pre_tokenizer = TokenizersByteLevel(add_prefix_space=False)
+    tokenizer.add_special_tokens(["<s>"])
+    model = TokenizerModel.from_tokenizer(tokenizer)
+    model.unk_token = "<s>"
+    return model
+
+
+@pytest.mark.parametrize("as_normalizer", [False, True])
+def test_to_flota_removes_byte_level_spaces(as_normalizer: bool) -> None:
+    """to_flota removes the byte-level space from tokens and input, and keeps every other byte encodable."""
+    model = _byte_level_bpe_model()
+    if as_normalizer:
+        model.pre_tokenizer = None
+        model.normalizer = ByteLevelNormalizer()
+
+    flota = model.to_flota()
+
+    assert not any("Ġ" in token for token in flota.vocabulary)
+    assert set(TokenizersByteLevel.alphabet()) - {"Ġ"} <= set(flota.vocabulary)
+    assert flota.initial_subword_prefix is None
+    assert flota.tokenizer.encode("ab  b é日<s>").tokens == ["ab", "b", "Ã", "©", "æ", "Ĺ", "¥", "<s>"]
+    assert flota.unk_token == "<s>"
+    assert flota.added_tokens.root[0].id == flota.vocabulary["<s>"]
+    assert dict(flota.model.vocab.root) == squared_length_scores(flota.sorted_vocabulary)
+    assert "Ġab" in model.vocabulary
+
+
+@pytest.mark.parametrize("as_normalizer", [False, True])
+def test_to_flota_with_prefix_keeps_byte_level_spaces(as_normalizer: bool) -> None:
+    """to_flota keeps the byte-level space and the full vocabulary when with_prefix is set."""
+    model = _byte_level_bpe_model()
+    if as_normalizer:
+        model.pre_tokenizer = None
+        model.normalizer = ByteLevelNormalizer()
+
+    flota = model.to_flota(with_prefix=True)
+
+    assert flota.vocabulary == model.vocabulary
+    assert flota.tokenizer.encode(" ab b").tokens == ["Ġab", "Ġb"]
+
+
+def test_remove_byte_level_spaces_leaves_existing_preprocessor_unchanged() -> None:
+    """Removing byte-level spaces does not modify a preprocessor that was created earlier."""
+    model = _byte_level_bpe_model()
+    preprocessor = model.preprocessor
+
+    model._remove_byte_level_spaces()
+
+    assert preprocessor.initial_subword_prefix is None
+    assert model.preprocessor is not preprocessor
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("normalizer", LowercaseNormalizer()),
+        ("pre_tokenizer", WhitespacePreTokenizer()),
+        ("post_processor", BertPostProcessor(sep=("b", 0), cls=("a", 0))),
+        ("decoder", None),
+        ("padding", None),
+        ("truncation", None),
+        ("added_tokens", AddedTokens([])),
+        ("model", empty_model(ModelType.WORDPIECE)),
+    ],
+)
+def test_setting_field_resets_caches(small_tokenizer: Tokenizer, field: str, value: Any) -> None:
+    """Assigning a field resets the cached tokenizer and preprocessor."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    tokenizer, preprocessor = model.tokenizer, model.preprocessor
+
+    setattr(model, field, value)
+
+    assert model.tokenizer is not tokenizer
+    assert model.preprocessor is not preprocessor
+    assert model.tokenizer.to_str() == model.to_tokenizer().to_str()
+
+
+def test_setting_prefix_uses_current_pre_tokenizer(small_tokenizer: Tokenizer) -> None:
+    """Setting initial_subword_prefix gives the same vocabulary with and without filled caches."""
+    vocabularies = []
+    for fill_cache in (False, True):
+        model = TokenizerModel.from_tokenizer(small_tokenizer)
+        model.initial_subword_prefix = "_"
+        if fill_cache:
+            _ = model.preprocessor
+        model.pre_tokenizer = None
+        model.initial_subword_prefix = "@"
+        vocabularies.append(model.sorted_vocabulary)
+    assert vocabularies[0] == vocabularies[1]
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda model: model._add_token_to_vocabulary("new"),
+        lambda model: model._turn_into_addedtoken("a"),
+        lambda model: model._replace_token_in_vocabulary("a", "new"),
+        lambda model: model._remap_added_token_ids(),
+        lambda model: model._remove_tokens_from_vocabulary(["a"]),
+        lambda model: model._consolidate(False, model.preprocessor, model.preprocessor),
+        lambda model: model._add_post_processor_inplace(BertPostProcessor(sep=("b", 0), cls=("a", 0))),
+    ],
+)
+def test_in_place_edit_resets_tokenizer(small_tokenizer: Tokenizer, edit: Callable[[TokenizerModel], Any]) -> None:
+    """In-place edits reset the cached tokenizer."""
+    model = TokenizerModel.from_tokenizer(small_tokenizer)
+    tokenizer = model.tokenizer
+
+    edit(model)
+
+    assert model.tokenizer is not tokenizer
+    assert model.tokenizer.to_str() == model.to_tokenizer().to_str()
+
+
+def test_set_adds_prefix_space_updates_preprocessor() -> None:
+    """Setting adds_prefix_space is reflected in the preprocessor."""
+    model = _byte_level_bpe_model()
+    assert model.preprocessor.initial_subword_prefix is None
+
+    model.adds_prefix_space = True
+
+    assert model.preprocessor.initial_subword_prefix == "Ġ"
+    assert model.preprocessor.preprocess("ab", had_initial_subword_prefix=True) == ["Ġab"]
 
 
 def test_prune_added_tokens_keeps_tokens_in_post_processor_sequence(small_tokenizer: Tokenizer) -> None:

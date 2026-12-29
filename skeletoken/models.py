@@ -151,6 +151,16 @@ class Unigram(BaseModel, VocabMixinMethod[UnigramVocabulary]):
         else:
             self.unk_id = self.vocab.vocabulary[token]
 
+    def remove_token(self, token: str) -> None:
+        """Remove a token from the vocabulary."""
+        self.remove_tokens([token])
+
+    def remove_tokens(self, tokens: Sequence[str]) -> None:
+        """Remove multiple tokens from the vocabulary, and update the ID of the unknown token."""
+        unk_token = self.unk_token
+        self.vocab.remove_tokens(tokens)
+        self.unk_id = None if unk_token is None else self.vocab.vocabulary.get(unk_token)
+
     def replace_vocabulary(self, vocabulary: list[str | None]) -> None:
         """Completely replaces the vocabulary by a vocabulary of the same length."""
         unk_id = self.unk_id

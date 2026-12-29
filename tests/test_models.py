@@ -576,3 +576,13 @@ def test_empty_model(model_type: ModelType) -> None:
         case WordPiece() | WordLevel():
             assert model.vocab.root == {"[UNK]": 0}
             assert model.unk_token == "[UNK]"
+
+
+@pytest.mark.parametrize(("removed", "expected"), [("a", "<unk>"), ("b", "<unk>"), ("<unk>", None)])
+def test_unigram_remove_tokens_updates_unk(removed: str, expected: str | None) -> None:
+    """Removing tokens from a Unigram model keeps the unk ID pointing at the unk token."""
+    for method in ("remove_token", "remove_tokens"):
+        vocab = UnigramVocabulary([("a", -1.0), ("<unk>", -1.0), ("b", -1.0)])
+        model = Unigram(vocab=vocab, unk_id=1, byte_fallback=False)
+        getattr(model, method)(removed if method == "remove_token" else [removed])
+        assert model.unk_token == expected

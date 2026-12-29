@@ -208,3 +208,14 @@ def test_process_added_token_empty_preprocess() -> None:
 
     x = _process(" ", "[WS]", added_token_dict, p, True, False, False)
     assert x == "[WS]"
+
+
+def test_clean_vocabulary_removes_initial_subword_prefix() -> None:
+    """Dropping the initial subword prefix strips undecodable tokens and removes the bare prefix."""
+    vocabulary = ["_dog", "_", "_�", "_[X]"]
+    added = AddedToken(
+        content="_[X]", single_word=False, normalized=False, special=True, lstrip=False, rstrip=False, id=3
+    )
+    old, new = Preprocessor(initial_subword_prefix="_"), Preprocessor()
+    assert clean_vocabulary(vocabulary, [added], old, new, keep=False) == ["dog", None, "�", "_[X]"]
+    assert clean_vocabulary(vocabulary, [added], old, new, keep=True) == ["dog", "", "�", "_[X]"]

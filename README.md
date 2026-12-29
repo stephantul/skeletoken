@@ -195,7 +195,7 @@ The paper repeatedly takes the longest matching substring, and stops after `k` t
 
 By default, `to_flota` removes the distinction between tokens at the start of a word and tokens inside a word. If both versions of a token exist, only the one for the start of a word is kept, so the vocabulary can become smaller. If you use the tokenizer with an existing model, [reshape the embeddings](./docs/3_editing_models.md). Pass `with_prefix=True` to keep the distinction and the full vocabulary.
 
-For byte-level tokenizers, such as `gpt2`, `with_prefix` has no effect: the distinction and the full vocabulary are always kept.
+For byte-level tokenizers, such as `gpt2`, this removes the `Ġ` from the start of tokens, and spaces are dropped from the input. Decoding therefore does not restore the spaces between words, unless you pass `with_prefix=True`.
 
 FLOTA works best for compounds (`fox|hole`) and words with prefixes (`un|desirable`). It is usually worse than the original tokenizer at separating the stem and suffix of inflected words: `punishing` becomes `pun|ishing` instead of `punish|ing`. We tested this on the English and Hungarian words of the [SIGMORPHON 2022 segmentation data](https://github.com/sigmorphon/2022SegmentationST).
 
